@@ -1,4 +1,19 @@
-node_modules
-dist
-.env.local
-.env.*.local
+# Python / Backend
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Environment variables (không đẩy secret key lên GitHub)
+.env
+**/.env
+
+# Node / Frontend
+node_modules/
+dist/
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

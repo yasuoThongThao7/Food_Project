@@ -63,13 +63,57 @@ export function StarRating({ rating, count, size = 'normal' }: { rating: number;
 }
 
 export function FoodCard({ food, favorite = false, onFavorite }: { food: Food; favorite?: boolean; onFavorite?: (food: Food) => void }) {
-  return <article className="food-card"><Link to={`/foods/${food.id}`}><img src={food.imageUrl || fallbackFood} alt={food.name} loading="lazy" /><div className="food-card-info"><span className="eyebrow">{categoryLabel(food.category)}</span><h3>{food.name}</h3><p>{food.description}</p></div></Link>{onFavorite && <button className={favorite ? 'heart active' : 'heart'} onClick={() => onFavorite(food)} aria-label={favorite ? `Bỏ lưu ${food.name}` : `Lưu ${food.name}`}>{favorite ? '♥' : '♡'}</button>}</article>;
+  return (
+    <article className="figma-collection-card figma-list-card">
+      <Link to={`/foods/${food.id}`} className="figma-card-link">
+        <img src={food.imageUrl || fallbackFood} alt={food.name} loading="lazy" />
+        <span className="figma-collection-arrow" aria-hidden="true">↗</span>
+        <span className={onFavorite ? 'figma-overlay-pill figma-overlay-pill-left' : 'figma-overlay-pill'}>{categoryLabel(food.category)}</span>
+        <div className="figma-collection-body">
+          <h3>{food.name}</h3>
+          <span>{food.description}</span>
+        </div>
+      </Link>
+      {onFavorite && (
+        <button
+          className={favorite ? 'heart figma-card-heart active' : 'heart figma-card-heart'}
+          onClick={() => onFavorite(food)}
+          aria-label={favorite ? `Bỏ lưu ${food.name}` : `Lưu ${food.name}`}
+        >
+          {favorite ? '♥' : '♡'}
+        </button>
+      )}
+    </article>
+  );
 }
 
 const fallbackFood = 'https://images.unsplash.com/photo-1555939594-58d7cb561ad1?auto=format&fit=crop&w=800&q=80';
 
 export function RestaurantCard({ restaurant, onFavorite, favorite = false }: { restaurant: Restaurant; onFavorite?: (restaurant: Restaurant) => void; favorite?: boolean }) {
-  return <article className="restaurant-card"><div className="restaurant-image"><Link to={`/restaurants/${restaurant.id}`}><img src={restaurant.imageUrl || fallbackFood} alt={restaurant.name} loading="lazy" /></Link>{onFavorite && <button className={favorite ? 'heart active' : 'heart'} onClick={() => onFavorite(restaurant)} aria-label={favorite ? `Bỏ lưu ${restaurant.name}` : `Lưu ${restaurant.name}`}>{favorite ? '♥' : '♡'}</button>}</div><div className="restaurant-info"><div className="restaurant-meta"><span>{restaurant.district}</span><StarRating rating={restaurant.ratingAvg} /></div><Link to={`/restaurants/${restaurant.id}`}><h3>{restaurant.name}</h3></Link><p>{restaurant.address}</p><div className="restaurant-bottom"><span className="price-level">{'₫'.repeat(restaurant.priceLevel)}</span><Link className="text-link" to={`/restaurants/${restaurant.id}`}>Xem chi tiết <span aria-hidden="true">→</span></Link></div></div></article>;
+  return (
+    <article className="figma-collection-card figma-list-card">
+      <Link to={`/restaurants/${restaurant.id}`} className="figma-card-link">
+        <img src={restaurant.imageUrl || fallbackFood} alt={restaurant.name} loading="lazy" />
+        <span className="figma-collection-arrow" aria-hidden="true">↗</span>
+        <span className={onFavorite ? 'figma-overlay-pill figma-overlay-pill-left' : 'figma-overlay-pill'}>
+          ★ {restaurant.ratingAvg.toFixed(1)} · {'₫'.repeat(restaurant.priceLevel)}
+        </span>
+        <div className="figma-collection-body">
+          <h3>{restaurant.name}</h3>
+          <span>{restaurant.district} · {restaurant.address}</span>
+        </div>
+      </Link>
+      {onFavorite && (
+        <button
+          className={favorite ? 'heart figma-card-heart active' : 'heart figma-card-heart'}
+          onClick={() => onFavorite(restaurant)}
+          aria-label={favorite ? `Bỏ lưu ${restaurant.name}` : `Lưu ${restaurant.name}`}
+        >
+          {favorite ? '♥' : '♡'}
+        </button>
+      )}
+    </article>
+  );
 }
 
 export function Pagination({ page, total, limit, onChange }: { page: number; total: number; limit: number; onChange: (page: number) => void }) {

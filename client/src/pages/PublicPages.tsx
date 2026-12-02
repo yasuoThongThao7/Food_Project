@@ -21,20 +21,304 @@ const categories = [
   ['dessert', 'Tráng miệng'], ['drink', 'Đồ uống'], ['other', 'Đặc sản']
 ];
 
+const homeCollections = [
+  {
+    title: 'Món nước chuẩn vị',
+    count: 'Mì Quảng, Bún chả cá',
+    to: '/foods?category=noodle',
+    img: 'https://images.unsplash.com/photo-1582878826629-29b7ad1cdc43?auto=format&fit=crop&w=800&q=80',
+  },
+  {
+    title: 'Hải sản tươi sống',
+    count: 'Ven biển Sơn Trà & Mỹ Khê',
+    to: '/foods?category=seafood',
+    img: 'https://images.unsplash.com/photo-1559737558-2f5a35f4523b?auto=format&fit=crop&w=800&q=80',
+  },
+  {
+    title: 'Ăn vặt đường phố',
+    count: 'Bánh tráng, ốc hút, nem lụi',
+    to: '/foods?category=snack',
+    img: 'https://images.unsplash.com/photo-1504674900247-0877df9cc836?auto=format&fit=crop&w=800&q=80',
+  },
+  {
+    title: 'Chè & tráng miệng',
+    count: 'Chè sầu, kem bơ mát lạnh',
+    to: '/foods?category=dessert',
+    img: 'https://images.unsplash.com/photo-1563805042-7684c019e1cb?auto=format&fit=crop&w=800&q=80',
+  },
+  {
+    title: 'Cà phê & đồ uống',
+    count: 'Cà phê muối, nước mía',
+    to: '/foods?category=drink',
+    img: 'https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?auto=format&fit=crop&w=800&q=80',
+  },
+  {
+    title: 'Quán đánh giá cao nhất',
+    count: 'Được thực khách yêu thích',
+    to: '/restaurants?sort=rating',
+    img: 'https://images.unsplash.com/photo-1555939594-58d7cb561ad1?auto=format&fit=crop&w=800&q=80',
+  },
+];
+
+const itineraryPreviewStops = [
+  { slot: 'Sáng • 07:30', title: 'Bún chả cá gần cầu Rồng', note: 'Khởi đầu nhẹ nhàng', dot: '#2B8A7E' },
+  { slot: 'Trưa • 12:00', title: 'Mì Quảng gà ta Hải Châu', note: 'Đậm đà chuẩn vị', dot: '#2B8A7E' },
+  { slot: 'Xế • 15:30', title: 'Chè sầu & ăn vặt chiều', note: 'Giải nhiệt buổi chiều', dot: '#2B8A7E' },
+  { slot: 'Tối • 18:30', title: 'Hải sản bên biển Mỹ Khê', note: 'Lộng gió biển đêm', dot: '#E85D44' },
+];
+
 export function HomePage() {
-  const foods = useQuery({ queryKey: queryKeys.foods({ page: 1 }), queryFn: () => getFoods({ page: 1, limit: 4 }) });
-  const restaurants = useQuery({ queryKey: queryKeys.restaurants({ sort: 'rating', page: 1 }), queryFn: () => getRestaurants({ sort: 'rating', page: 1, limit: 4 }) });
+  const navigate = useNavigate();
+  const [heroQuery, setHeroQuery] = useState('');
+  const foods = useQuery({ queryKey: queryKeys.foods({ page: 1, limit: 6 }), queryFn: () => getFoods({ page: 1, limit: 6 }) });
+  const restaurants = useQuery({ queryKey: queryKeys.restaurants({ sort: 'rating', page: 1, limit: 4 }), queryFn: () => getRestaurants({ sort: 'rating', page: 1, limit: 4 }) });
   const articles = useQuery({ queryKey: queryKeys.articles(1), queryFn: () => getArticles({ page: 1, limit: 3 }) });
-  return <div className="home-page">
-    <section className="hero"><div className="hero-copy"><span className="eyebrow">Ăn ngon như người Đà Nẵng</span><h1>Đi một vòng,<br /><em>thương một món.</em></h1><p>Tìm hương vị địa phương, quán ăn được yêu thích và hành trình ngon lành dành riêng cho bạn.</p><div className="hero-actions"><Link className="button primary" to="/search"><span>✦</span> Tìm món bằng ảnh</Link><Link className="button outline-light" to="/itinerary">Lộ trình hôm nay <span>→</span></Link></div><div className="hero-note"><span>✺</span> Gợi ý ngon lành, khám phá dễ dàng</div></div><div className="hero-visual"><img src="https://images.unsplash.com/photo-1555939594-58d7cb561ad1?auto=format&fit=crop&w=1100&q=85" alt="Mâm đồ ăn Việt Nam đầy màu sắc" /><div className="hero-sticker"><span>Đà Nẵng</span><strong>ngon mê ly!</strong></div><div className="hero-image-caption">Hương vị miền Trung · Đậm đà khó quên</div></div></section>
-    <section className="section"><SectionTitle eyebrow="Đặc sản địa phương" title="Món ngon nên thử" link="/foods" /><DataState loading={foods.isLoading} error={foods.error} empty={!foods.data?.items.length} retry={() => void foods.refetch()}><div className="food-grid">{foods.data?.items.map((food) => <FoodCard key={food.id} food={food} />)}</div></DataState></section>
-    <section className="section section-tint"><SectionTitle eyebrow="Được yêu thích" title="Quán ăn nổi bật" link="/restaurants?sort=rating" /><DataState loading={restaurants.isLoading} error={restaurants.error} empty={!restaurants.data?.items.length} retry={() => void restaurants.refetch()}><div className="restaurant-grid">{restaurants.data?.items.map((restaurant) => <RestaurantCard key={restaurant.id} restaurant={restaurant} />)}</div></DataState></section>
-    <section className="section"><SectionTitle eyebrow="Chuyện ăn uống" title="Góc Đà Nẵng" link="/articles" /><DataState loading={articles.isLoading} error={articles.error} empty={!articles.data?.items.length} retry={() => void articles.refetch()}><div className="article-grid">{articles.data?.items.map((article, index) => <Link className="article-card" to={`/articles/${article.slug}`} key={article.id}><img src={article.coverUrl || `https://images.unsplash.com/photo-${index % 2 ? '1504674900247-0877df9cc836' : '1555939594-58d7cb561ad1'}?auto=format&fit=crop&w=850&q=80`} alt={article.title} loading="lazy" /><div><span className="eyebrow">Cẩm nang Đà Nẵng</span><h3>{article.title}</h3><p>{article.summary}</p><span className="text-link">Đọc bài viết →</span></div></Link>)}</div></DataState></section>
-  </div>;
+  const isLoggedIn = Boolean(localStorage.getItem('dnfg_token'));
+
+  const submitHeroSearch = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const trimmed = heroQuery.trim();
+    navigate(trimmed ? `/foods?q=${encodeURIComponent(trimmed)}` : '/foods');
+  };
+
+  return (
+    <div className="home-page home-figma">
+      {/* 1. HERO */}
+      <section className="figma-hero-band">
+        <div className="figma-hero-inner">
+          <span className="figma-hero-eyebrow">ĐÀ NẴNG • ĂN NGON NHƯ NGƯỜI BẢN ĐỊA</span>
+          <h1>Hôm nay ăn gì ở Đà Nẵng?</h1>
+          <p className="figma-hero-sub">Gợi ý đúng khẩu vị, đúng địa điểm, ngay gần bạn.</p>
+
+          <form className="figma-search-bar" onSubmit={submitHeroSearch}>
+            <span className="figma-search-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="11" cy="11" r="8" />
+                <path d="m21 21-4.3-4.3" />
+              </svg>
+            </span>
+            <input
+              type="search"
+              value={heroQuery}
+              onChange={(event) => setHeroQuery(event.target.value)}
+              placeholder="Tìm món, quán, khu vực... (vd: Mì Quảng, Bánh xèo, Hải Châu)"
+              aria-label="Tìm món ăn hoặc quán ăn"
+            />
+            <button type="submit" className="figma-search-submit" aria-label="Tìm kiếm">→</button>
+          </form>
+
+          <div className="figma-quick-chips">
+            {categories.map(([key, label]) => (
+              <Link key={key} className="figma-chip" to={`/foods?category=${key}`}>{label}</Link>
+            ))}
+            <Link className="figma-chip" to="/restaurants?sort=rating">Quán nổi bật</Link>
+          </div>
+
+          <div className="figma-hero-ctas">
+            <Link className="figma-cta-primary" to="/search">
+              <span aria-hidden="true">✦</span> Tìm món bằng ảnh AI
+            </Link>
+            <Link className="figma-cta-secondary" to="/itinerary">
+              <span aria-hidden="true">📍</span> Lộ trình hôm nay →
+            </Link>
+          </div>
+
+          <p className="figma-hero-trust">✓ Dữ liệu quán ăn &amp; món ngon Đà Nẵng · Không xếp hạng trả phí</p>
+        </div>
+      </section>
+
+      {/* 2. DÀNH CHO BẠN (Quán ăn nổi bật + Promo Card) */}
+      <section className="figma-band figma-band-cream">
+        <div className="figma-container">
+          <SectionTitle
+            eyebrow="ĐƯỢC YÊU THÍCH"
+            title="Dành cho bạn"
+            subtitle="Quán ngon được thực khách đánh giá cao — gợi ý minh bạch."
+            link="/restaurants?sort=rating"
+          />
+          <DataState loading={restaurants.isLoading} error={restaurants.error} empty={!restaurants.data?.items.length} retry={() => void restaurants.refetch()}>
+            <div className="figma-foryou-grid">
+              {restaurants.data?.items.slice(0, 2).map((restaurant) => (
+                <Link className="figma-collection-card figma-showcase-card" to={`/restaurants/${restaurant.id}`} key={restaurant.id}>
+                  <img
+                    src={restaurant.imageUrl || 'https://images.unsplash.com/photo-1555939594-58d7cb561ad1?auto=format&fit=crop&w=800&q=80'}
+                    alt={restaurant.name}
+                    loading="lazy"
+                  />
+                  <span className="figma-collection-arrow" aria-hidden="true">↗</span>
+                  <span className="figma-overlay-pill">★ {restaurant.ratingAvg.toFixed(1)}</span>
+                  <div className="figma-collection-body">
+                    <h3>{restaurant.name}</h3>
+                    <span>{restaurant.district} · {'₫'.repeat(restaurant.priceLevel)}</span>
+                  </div>
+                </Link>
+              ))}
+              <aside className="figma-promo-card">
+                <span className="figma-promo-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+                  </svg>
+                </span>
+                <h3>Lưu gu ăn ngon của riêng bạn</h3>
+                <p>
+                  {isLoggedIn
+                    ? 'Xem lại danh sách món ngon, quán ruột đã lưu và lịch sử tìm kiếm của bạn.'
+                    : 'Đăng ký miễn phí để lưu món yêu thích, quán ruột và lộ trình ẩm thực.'}
+                </p>
+                <Link className="figma-promo-btn" to={isLoggedIn ? '/favorites' : '/register'}>
+                  {isLoggedIn ? 'Xem mục đã lưu' : 'Đăng ký miễn phí'}
+                </Link>
+              </aside>
+            </div>
+          </DataState>
+        </div>
+      </section>
+
+      {/* 3. ĐẶC SẢN KHÔNG THỂ BỎ QUA */}
+      <section className="figma-band figma-band-white">
+        <div className="figma-container">
+          <SectionTitle
+            eyebrow="DANH SÁCH PHẢI THỬ"
+            title="Đặc sản không thể bỏ qua"
+            subtitle="Những hương vị làm nên bản sắc ẩm thực Đà Nẵng."
+            link="/foods"
+          />
+          <DataState loading={foods.isLoading} error={foods.error} empty={!foods.data?.items.length} retry={() => void foods.refetch()}>
+            <div className="figma-collections-grid">
+              {foods.data?.items.map((food) => (
+                <Link className="figma-collection-card" to={`/foods/${food.id}`} key={food.id}>
+                  <img
+                    src={food.imageUrl || 'https://images.unsplash.com/photo-1555939594-58d7cb561ad1?auto=format&fit=crop&w=800&q=80'}
+                    alt={food.name}
+                    loading="lazy"
+                  />
+                  <span className="figma-collection-arrow" aria-hidden="true">↗</span>
+                  <span className="figma-overlay-pill">{categoryLabel(food.category)}</span>
+                  <div className="figma-collection-body">
+                    <h3>{food.name}</h3>
+                    <span>{formatPrice(food.priceMin)} – {formatPrice(food.priceMax)}</span>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </DataState>
+        </div>
+      </section>
+
+      {/* 4. BỘ SƯU TẬP THEO CHỦ ĐỀ */}
+      <section className="figma-band figma-band-white figma-band-tight-top">
+        <div className="figma-container">
+          <SectionTitle
+            eyebrow="CHỌN THEO TÂM TRẠNG"
+            title="Bộ sưu tập theo chủ đề"
+            subtitle="Sáu danh sách cho mọi bữa ăn và mọi nhóm bạn."
+            link="/foods"
+          />
+          <div className="figma-collections-grid">
+            {homeCollections.map((item) => (
+              <Link className="figma-collection-card" to={item.to} key={item.title}>
+                <img src={item.img} alt={item.title} loading="lazy" />
+                <span className="figma-collection-arrow" aria-hidden="true">↗</span>
+                <div className="figma-collection-body">
+                  <h3>{item.title}</h3>
+                  <span>{item.count}</span>
+                </div>
+              </Link>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* 5. LỘ TRÌNH ẨM THỰC MỘT NGÀY */}
+      <section className="figma-band figma-band-cream">
+        <div className="figma-container">
+          <div className="figma-itinerary-card">
+            <div className="figma-itinerary-copy">
+              <h2>Lộ trình ẩm thực một ngày</h2>
+              <p className="figma-itinerary-meta">Sáng – Trưa – Xế – Tối • Gợi ý tối ưu theo tuyến đường</p>
+              <p className="figma-itinerary-desc">
+                Bốn điểm dừng cân bằng, ít vòng lại và còn thời gian dạo biển Đà Nẵng.
+              </p>
+              <Link className="figma-itinerary-btn" to="/itinerary">
+                <span aria-hidden="true">✦</span> Tạo lộ trình cho tôi
+              </Link>
+            </div>
+            <div className="figma-itinerary-timeline">
+              {itineraryPreviewStops.map((stop) => (
+                <div className="figma-timeline-row" key={stop.slot}>
+                  <span className="figma-timeline-dot" style={{ background: stop.dot }} aria-hidden="true" />
+                  <div className="figma-timeline-text">
+                    <strong>{stop.slot} – {stop.title}</strong>
+                  </div>
+                  <span className="figma-timeline-note">{stop.note}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 6. GÓC ĐÀ NẴNG (Bài viết cẩm nang thực tế từ DB) */}
+      <section className="figma-band figma-band-cream figma-band-tight-top">
+        <div className="figma-container">
+          <SectionTitle
+            eyebrow="CHUYỆN ĂN UỐNG"
+            title="Góc Đà Nẵng"
+            subtitle="Kinh nghiệm ăn ngon và câu chuyện ẩm thực địa phương."
+            link="/articles"
+          />
+          <DataState loading={articles.isLoading} error={articles.error} empty={!articles.data?.items.length} retry={() => void articles.refetch()}>
+            <div className="figma-collections-grid">
+              {articles.data?.items.map((article, index) => (
+                <Link className="figma-collection-card" to={`/articles/${article.slug}`} key={article.id}>
+                  <img
+                    src={article.coverUrl || `https://images.unsplash.com/photo-${index % 2 ? '1504674900247-0877df9cc836' : '1555939594-58d7cb561ad1'}?auto=format&fit=crop&w=850&q=80`}
+                    alt={article.title}
+                    loading="lazy"
+                  />
+                  <span className="figma-collection-arrow" aria-hidden="true">↗</span>
+                  <span className="figma-overlay-pill">Cẩm nang Đà Nẵng</span>
+                  <div className="figma-collection-body">
+                    <h3>{article.title}</h3>
+                    <span>Đọc bài viết →</span>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </DataState>
+        </div>
+      </section>
+
+      {/* 7. CTA CUỐI */}
+      <section className="figma-cta-band">
+        <div className="figma-cta-inner">
+          <h2>Bắt đầu hành trình ẩm thực của bạn</h2>
+          <p>Để mỗi bữa ăn ở Đà Nẵng thành một kỷ niệm ngon lành.</p>
+          <div className="figma-cta-actions">
+            <Link className="figma-cta-white" to={isLoggedIn ? '/itinerary' : '/register'}>
+              {isLoggedIn ? 'Tạo lộ trình ngay' : 'Đăng ký miễn phí'}
+            </Link>
+            <Link className="figma-cta-ghost" to="/search">
+              Tìm món bằng ảnh AI
+            </Link>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
 }
 
-function SectionTitle({ eyebrow, title, link }: { eyebrow: string; title: string; link: string }) {
-  return <div className="section-title"><div><span className="eyebrow">{eyebrow}</span><h2>{title}</h2></div><Link to={link} className="text-link">Xem tất cả <span>→</span></Link></div>;
+function SectionTitle({ eyebrow, title, subtitle, link }: { eyebrow: string; title: string; subtitle?: string; link: string }) {
+  return (
+    <div className="section-title figma-section-head">
+      <div>
+        <span className="eyebrow">{eyebrow}</span>
+        <h2>{title}</h2>
+        {subtitle && <p className="figma-section-sub">{subtitle}</p>}
+      </div>
+      <Link to={link} className="text-link">Xem tất cả <span>→</span></Link>
+    </div>
+  );
 }
 
 async function resizeImage(file: File): Promise<Blob> {
@@ -140,16 +424,26 @@ export function FoodListPage() {
     onSuccess: () => void client.invalidateQueries({ queryKey: queryKeys.favorites })
   });
   const savedIds = new Set(favorites.data?.foods.map((food) => food.id) ?? []);
-  const update = (key: string, value: string) => setParams((current) => { const next = new URLSearchParams(current); if (value) next.set(key, value); else next.delete(key); next.delete('page'); return next; });
+  const update = (key: string, value: string) => setParams((current) => {
+    const next = new URLSearchParams(current);
+    if (value) next.set(key, value); else next.delete(key);
+    if (key !== 'page') next.delete('page');
+    return next;
+  });
   return <div className="content-page"><PageHeading eyebrow="Hương vị Đà Nẵng" title="Món ngon địa phương" description="Từ tô mì Quảng đậm đà đến món ăn vặt thân quen." />
-    <div className="filter-bar"><SearchBox value={search} onChange={(value) => { setSearch(value); update('q', value); }} placeholder="Tìm món ăn..." /><div className="category-pills"><button className={!category ? 'pill active' : 'pill'} onClick={() => update('category', '')}>Tất cả</button>{categories.map(([id, name]) => <button key={id} className={category === id ? 'pill active' : 'pill'} onClick={() => update('category', id)}>{name}</button>)}</div></div>
-    {favoriteMutation.error && <p className="form-error" role="alert">{favoriteMutation.error.message}</p>}<DataState loading={query.isLoading} error={query.error} empty={!query.data?.items.length} retry={() => void query.refetch()}><div className="food-grid">{query.data?.items.map((food) => <FoodCard key={food.id} food={food} favorite={savedIds.has(food.id)} onFavorite={(item) => { if (!localStorage.getItem('dnfg_token')) { navigate('/login'); return; } favoriteMutation.mutate({ food: item, favorite: savedIds.has(item.id) }); }} />)}</div></DataState><Pagination page={page} total={query.data?.meta.total ?? 0} limit={12} onChange={(next) => update('page', String(next))} />
+    <div className="filter-bar"><SearchBox value={search} onChange={(value) => { setSearch(value); if (value !== q) update('q', value); }} placeholder="Tìm món ăn..." /><div className="category-pills"><button className={!category ? 'pill active' : 'pill'} onClick={() => update('category', '')}>Tất cả</button>{categories.map(([id, name]) => <button key={id} className={category === id ? 'pill active' : 'pill'} onClick={() => update('category', id)}>{name}</button>)}</div></div>
+    {favoriteMutation.error && <p className="form-error" role="alert">{favoriteMutation.error.message}</p>}<DataState loading={query.isLoading} error={query.error} empty={!query.data?.items.length} retry={() => void query.refetch()}><div className="figma-collections-grid">{query.data?.items.map((food) => <FoodCard key={food.id} food={food} favorite={savedIds.has(food.id)} onFavorite={(item) => { if (!localStorage.getItem('dnfg_token')) { navigate('/login'); return; } favoriteMutation.mutate({ food: item, favorite: savedIds.has(item.id) }); }} />)}</div></DataState><Pagination page={page} total={query.data?.meta.total ?? 0} limit={12} onChange={(next) => update('page', String(next))} />
   </div>;
 }
 
 export function FoodDetailPage() {
   const id = Number(useParams().id);
   const query = useQuery({ queryKey: queryKeys.food(id), queryFn: () => getFood(id), enabled: Number.isInteger(id) && id > 0 });
+  const related = useQuery({
+    queryKey: queryKeys.foods({ category: query.data?.category, page: 1, limit: 7 }),
+    queryFn: () => getFoods({ category: query.data!.category, page: 1, limit: 7 }),
+    enabled: Boolean(query.data?.category),
+  });
   const client = useQueryClient();
   const navigate = useNavigate();
   const favorites = useQuery({ queryKey: queryKeys.favorites, queryFn: getFavorites, enabled: Boolean(localStorage.getItem('dnfg_token')) });
@@ -160,7 +454,8 @@ export function FoodDetailPage() {
   if (!query.data) return <DataState loading={query.isLoading} error={query.error} empty={!query.isLoading && !query.error} retry={() => void query.refetch()}><></></DataState>;
   const { data: food } = query;
   const saved = Boolean(favorites.data?.foods.some((item) => item.id === food.id));
-  return <div className="content-page"><Link to="/foods" className="back-link">← Tất cả món ngon</Link>{favoriteMutation.error && <p className="form-error" role="alert">{favoriteMutation.error.message}</p>}<section className="detail-hero"><img src={food.imageUrl} alt={food.name} /><div><span className="eyebrow">{categoryLabel(food.category)}</span><h1>{food.name}</h1><p>{food.description}</p><span className="detail-price">{formatPrice(food.priceMin)} – {formatPrice(food.priceMax)}</span><button className="button" onClick={() => { if (!localStorage.getItem('dnfg_token')) { navigate('/login'); return; } favoriteMutation.mutate(saved); }}>{saved ? '♥ Đã yêu thích' : '♡ Thêm yêu thích'}</button></div></section><div className="section"><PageHeading title={`Quán bán ${food.name}`} description="Những địa chỉ để bạn thưởng thức món ngon này." /><DataState loading={query.isLoading} error={query.error} empty={!food.restaurants.length} retry={() => void query.refetch()}><div className="restaurant-grid">{food.restaurants.map((restaurant) => <RestaurantCard key={restaurant.id} restaurant={restaurant} />)}</div></DataState></div></div>;
+  const relatedFoods = (related.data?.items ?? []).filter((item) => item.id !== food.id).slice(0, 6);
+  return <div className="content-page"><Link to="/foods" className="back-link">← Tất cả món ngon</Link>{favoriteMutation.error && <p className="form-error" role="alert">{favoriteMutation.error.message}</p>}<section className="detail-hero"><img src={food.imageUrl} alt={food.name} /><div className="detail-hero-body"><span className="eyebrow">{categoryLabel(food.category)}</span><h1>{food.name}</h1><p>{food.description}</p><div className="detail-meta-actions"><span className="detail-price">{formatPrice(food.priceMin)} – {formatPrice(food.priceMax)}</span><button className={saved ? 'button detail-fav-btn active' : 'button detail-fav-btn'} onClick={() => { if (!localStorage.getItem('dnfg_token')) { navigate('/login'); return; } favoriteMutation.mutate(saved); }}>{saved ? '♥ Đã yêu thích' : '♡ Thêm yêu thích'}</button></div></div></section><div className="section"><PageHeading title={`Quán bán ${food.name}`} description="Những địa chỉ để bạn thưởng thức món ngon này." /><DataState loading={query.isLoading} error={query.error} empty={!food.restaurants.length} retry={() => void query.refetch()}><div className="figma-collections-grid">{food.restaurants.map((restaurant) => <RestaurantCard key={restaurant.id} restaurant={restaurant} />)}</div></DataState></div><div className="section"><PageHeading eyebrow={categoryLabel(food.category)} title={`Món ngon cùng danh mục ${categoryLabel(food.category)}`} description={`Gợi ý thêm các món thuộc nhóm ${categoryLabel(food.category).toLowerCase()} để bạn khám phá.`} /><DataState loading={related.isLoading} error={related.error} empty={!relatedFoods.length} retry={() => void related.refetch()}><div className="figma-collections-grid">{relatedFoods.map((item) => <FoodCard key={item.id} food={item} />)}</div></DataState></div></div>;
 }
 
 export function RestaurantListPage() {
@@ -174,7 +469,12 @@ export function RestaurantListPage() {
   const [search, setSearch] = useState(q);
   const filters = useMemo(() => ({ q, district, foodId, priceLevel, sort, page, limit: 12 }), [q, district, foodId, priceLevel, sort, page]);
   const query = useQuery({ queryKey: queryKeys.restaurants(filters), queryFn: () => getRestaurants(filters) });
-  const update = (key: string, value: string) => setParams((current) => { const next = new URLSearchParams(current); if (value) next.set(key, value); else next.delete(key); next.delete('page'); return next; });
+  const update = (key: string, value: string) => setParams((current) => {
+    const next = new URLSearchParams(current);
+    if (value) next.set(key, value); else next.delete(key);
+    if (key !== 'page') next.delete('page');
+    return next;
+  });
   const favorites = useQuery({ queryKey: queryKeys.favorites, queryFn: getFavorites, enabled: Boolean(localStorage.getItem('dnfg_token')) });
   const client = useQueryClient();
   const navigate = useNavigate();
@@ -184,8 +484,8 @@ export function RestaurantListPage() {
   });
   const saved = new Set(favorites.data?.restaurants.map((item) => item.id) ?? []);
   return <div className="content-page"><PageHeading eyebrow="Ăn gì hôm nay?" title="Khám phá quán ăn" description="Những quán ngon được người địa phương yêu thích." />
-    <div className="filter-bar"><SearchBox value={search} onChange={(value) => { setSearch(value); update('q', value); }} placeholder="Tên quán, món ăn..." /><div className="select-filters"><label className="filter-select">Quận<select aria-label="Lọc theo quận" value={district} onChange={(event) => update('district', event.target.value)}><option value="">Tất cả quận</option>{['Hải Châu', 'Sơn Trà', 'Ngũ Hành Sơn', 'Thanh Khê', 'Liên Chiểu', 'Cẩm Lệ'].map((value) => <option key={value}>{value}</option>)}</select></label><label className="filter-select">Giá<select aria-label="Lọc theo mức giá" value={priceLevel ?? ''} onChange={(event) => update('priceLevel', event.target.value)}><option value="">Mọi mức giá</option><option value="1">Bình dân</option><option value="2">Vừa phải</option><option value="3">Cao cấp</option></select></label><label className="filter-select">Sắp xếp<select aria-label="Sắp xếp quán" value={sort} onChange={(event) => update('sort', event.target.value)}><option value="rating">Đánh giá cao</option><option value="new">Mới nhất</option></select></label></div></div>
-    {toggle.error && <p className="form-error" role="alert">{toggle.error.message}</p>}<DataState loading={query.isLoading} error={query.error} empty={!query.data?.items.length} retry={() => void query.refetch()}><div className="restaurant-grid">{query.data?.items.map((restaurant) => <RestaurantCard key={restaurant.id} restaurant={restaurant} favorite={saved.has(restaurant.id)} onFavorite={(item) => { if (!localStorage.getItem('dnfg_token')) { navigate('/login'); return; } toggle.mutate({ restaurant: item, isFavorite: saved.has(item.id) }); }} />)}</div></DataState><Pagination page={page} total={query.data?.meta.total ?? 0} limit={12} onChange={(next) => update('page', String(next))} />
+    <div className="filter-bar"><SearchBox value={search} onChange={(value) => { setSearch(value); if (value !== q) update('q', value); }} placeholder="Tên quán, món ăn..." /><div className="select-filters"><label className="filter-select">Quận<select aria-label="Lọc theo quận" value={district} onChange={(event) => update('district', event.target.value)}><option value="">Tất cả quận</option>{['Hải Châu', 'Sơn Trà', 'Ngũ Hành Sơn', 'Thanh Khê', 'Liên Chiểu', 'Cẩm Lệ'].map((value) => <option key={value}>{value}</option>)}</select></label><label className="filter-select">Giá<select aria-label="Lọc theo mức giá" value={priceLevel ?? ''} onChange={(event) => update('priceLevel', event.target.value)}><option value="">Mọi mức giá</option><option value="1">Bình dân</option><option value="2">Vừa phải</option><option value="3">Cao cấp</option></select></label><label className="filter-select">Sắp xếp<select aria-label="Sắp xếp quán" value={sort} onChange={(event) => update('sort', event.target.value)}><option value="rating">Đánh giá cao</option><option value="new">Mới nhất</option></select></label></div></div>
+    {toggle.error && <p className="form-error" role="alert">{toggle.error.message}</p>}<DataState loading={query.isLoading} error={query.error} empty={!query.data?.items.length} retry={() => void query.refetch()}><div className="figma-collections-grid">{query.data?.items.map((restaurant) => <RestaurantCard key={restaurant.id} restaurant={restaurant} favorite={saved.has(restaurant.id)} onFavorite={(item) => { if (!localStorage.getItem('dnfg_token')) { navigate('/login'); return; } toggle.mutate({ restaurant: item, isFavorite: saved.has(item.id) }); }} />)}</div></DataState><Pagination page={page} total={query.data?.meta.total ?? 0} limit={12} onChange={(next) => update('page', String(next))} />
   </div>;
 }
 
@@ -236,7 +536,7 @@ export function RestaurantDetailPage() {
 export function ArticleListPage() {
   const [page, setPage] = useState(1);
   const query = useQuery({ queryKey: queryKeys.articles(page), queryFn: () => getArticles({ page, limit: 9 }) });
-  return <div className="content-page"><PageHeading eyebrow="Cẩm nang địa phương" title="Chuyện ngon Đà Nẵng" description="Cùng khám phá những câu chuyện và bí kíp ăn ngon của thành phố biển." /><DataState loading={query.isLoading} error={query.error} empty={!query.data?.items.length} retry={() => void query.refetch()}><div className="article-grid">{query.data?.items.map((article) => <Link className="article-card" to={`/articles/${article.slug}`} key={article.id}><img src={article.coverUrl} alt={article.title} loading="lazy" /><div><span className="eyebrow">Cẩm nang Đà Nẵng</span><h3>{article.title}</h3><p>{article.summary}</p><span className="text-link">Đọc bài viết →</span></div></Link>)}</div></DataState><Pagination page={page} total={query.data?.meta.total ?? 0} limit={9} onChange={setPage} /></div>;
+  return <div className="content-page"><PageHeading eyebrow="Cẩm nang địa phương" title="Chuyện ngon Đà Nẵng" description="Cùng khám phá những câu chuyện và bí kíp ăn ngon của thành phố biển." /><DataState loading={query.isLoading} error={query.error} empty={!query.data?.items.length} retry={() => void query.refetch()}><div className="figma-collections-grid">{query.data?.items.map((article, index) => <Link className="figma-collection-card figma-list-card" to={`/articles/${article.slug}`} key={article.id}><img src={article.coverUrl || `https://images.unsplash.com/photo-${index % 2 ? '1504674900247-0877df9cc836' : '1555939594-58d7cb561ad1'}?auto=format&fit=crop&w=850&q=80`} alt={article.title} loading="lazy" /><span className="figma-collection-arrow" aria-hidden="true">↗</span><span className="figma-overlay-pill">Cẩm nang Đà Nẵng</span><div className="figma-collection-body"><h3>{article.title}</h3><span>Đọc bài viết →</span></div></Link>)}</div></DataState><Pagination page={page} total={query.data?.meta.total ?? 0} limit={9} onChange={setPage} /></div>;
 }
 
 export function ArticleDetailPage() {

@@ -2,6 +2,7 @@ import hashlib
 import json
 import threading
 import time
+import unicodedata
 from datetime import date as date_type
 from datetime import timedelta
 from typing import Any
@@ -139,8 +140,25 @@ def _auth_rate_limit(request: Request) -> None:
     auth_attempts[ip] = recent
 
 
+def _normalize_search_text(text: str) -> str:
+    """Normalize Vietnamese text to lowercase ASCII without diacritics or extra spaces."""
+    replaced = text.replace("đ", "d").replace("Đ", "d")
+    decomposed = unicodedata.normalize("NFD", replaced)
+    stripped = "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
+    return " ".join(stripped.lower().split())
+
+
+def _matches_search(norm_query: str, *fields: str | None) -> bool:
+    """Return True if norm_query or all of its words match across the given fields."""
+    combined = " ".join(_normalize_search_text(f) for f in fields if f)
+    if norm_query in combined:
+        return True
+    tokens = norm_query.split()
+    return bool(tokens) and all(token in combined for token in tokens)
+
+
 def _page(query: Any, page: int, limit: int) -> tuple[list[Any], dict[str, int]]:
-    all_items = query.all()
+    all_items = query if isinstance(query, list) else query.all()
     total = len(all_items)
     items = all_items[(page - 1) * limit : page * limit]
     return items, {"page": page, "limit": limit, "total": total}
@@ -324,12 +342,20 @@ def list_foods(
     query = select(Food).where(Food.is_active.is_(True))
     if category and category not in {"noodle", "seafood", "snack", "dessert", "drink", "other"}:
         raise ApiError(400, "VALIDATION", "Danh mục món ăn không hợp lệ")
-    if q:
-        query = query.where(or_(Food.name.ilike(f"%{q}%"), Food.description.ilike(f"%{q}%")))
     if category:
         query = query.where(Food.category == category)
-    stmt = db.scalars(query.order_by(Food.name))
-    items, meta = _page(stmt, page, limit)
+    all_foods = db.scalars(query.order_by(Food.name)).all()
+    norm_q = _normalize_search_text(q) if q else ""
+    if norm_q:
+        matched = [
+            food
+            for food in all_foods
+            if _matches_search(norm_q, food.name, food.description, food.ai_label)
+        ]
+        matched.sort(key=lambda food: (0 if norm_q in _normalize_search_text(food.name) else 1, food.name))
+        items, meta = _page(matched, page, limit)
+    else:
+        items, meta = _page(all_foods, page, limit)
     return success([food_json(food) for food in items], meta)
 
 
@@ -370,10 +396,6 @@ def list_restaurants(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     query = select(Restaurant).where(Restaurant.is_active.is_(True))
-    if q:
-        query = query.where(
-            or_(Restaurant.name.ilike(f"%{q}%"), Restaurant.address.ilike(f"%{q}%"))
-        )
     if district:
         query = query.where(Restaurant.district.ilike(f"%{district}%"))
     if price_level:
@@ -385,8 +407,17 @@ def list_restaurants(
     if sort not in {"rating", "new"}:
         raise ApiError(400, "VALIDATION", "Giá trị sort không hợp lệ")
     ordering = Restaurant.rating_avg.desc() if sort == "rating" else Restaurant.id.desc()
-    result = db.scalars(query.order_by(ordering).distinct())
-    items, meta = _page(result, page, limit)
+    all_restaurants = db.scalars(query.order_by(ordering).distinct()).all()
+    norm_q = _normalize_search_text(q) if q else ""
+    if norm_q:
+        matched = [
+            item
+            for item in all_restaurants
+            if _matches_search(norm_q, item.name, item.address, item.district, item.description)
+        ]
+        items, meta = _page(matched, page, limit)
+    else:
+        items, meta = _page(all_restaurants, page, limit)
     return success([restaurant_json(item) for item in items], meta)
 
 
