@@ -79,12 +79,25 @@ export async function removeFavorite(targetType: 'FOOD' | 'RESTAURANT', targetId
   await request<null>(`DELETE /favorites/{targetType}/{targetId}`.replace('{targetType}', targetType).replace('{targetId}', String(targetId)), { method: 'DELETE' });
 }
 
-export async function generateItinerary(input: { date?: string; forceNew?: boolean } = {}): Promise<Itinerary> {
+export async function generateItinerary(input: {
+  date?: string;
+  forceNew?: boolean;
+  nearbyAddress?: string;
+} = {}): Promise<Itinerary> {
   return (await request<Itinerary>('POST /itinerary/generate', { method: 'POST', body: JSON.stringify(input) })).data;
 }
 
 export async function getItineraries(): Promise<Itinerary[]> {
   return (await request<Itinerary[]>('GET /itinerary')).data;
+}
+
+export async function deleteItinerary(id: number): Promise<void> {
+  await request<{ deleted: boolean }>(`DELETE /itinerary/${id}`, { method: 'DELETE' });
+}
+
+export async function deleteAllItineraries(): Promise<number> {
+  const result = await request<{ deletedCount: number }>('DELETE /itinerary', { method: 'DELETE' });
+  return result.data.deletedCount;
 }
 
 export async function getItinerary(id: number): Promise<Itinerary> {

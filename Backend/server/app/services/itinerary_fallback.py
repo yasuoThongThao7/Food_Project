@@ -30,6 +30,8 @@ def build_fallback(payload: dict[str, Any]) -> list[dict[str, Any]]:
             continue
 
         def score(row: dict[str, Any]) -> float:
+            if profile.get("prioritizeNearby"):
+                return -float(row["distanceFromAddressKm"])
             restaurant_id = row["id"]
             matching_foods = set(row.get("foodIds", [])) & search_ids
             return (

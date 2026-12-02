@@ -40,9 +40,11 @@ POST /restaurants/{id}/reviews [auth] -> {rating,comment<=500}
 GET /favorites [auth] => {foods:[Food],restaurants:[Restaurant]}
 POST /favorites [auth] -> {targetType,targetId}
 DELETE /favorites/{targetType}/{targetId} [auth]
-POST /itinerary/generate [auth] -> {date?:"YYYY-MM-DD"} => Itinerary {id,date,source,plan:[{slot,restaurant:Restaurant,food?:Food,reason}]}
+POST /itinerary/generate [auth] -> {date?:"YYYY-MM-DD",forceNew?:boolean,nearbyAddress?:string} => Itinerary {id,date,source,plan:[{slot,restaurant:Restaurant|OSMItineraryRestaurant,food?:Food,reason}]}; nearbyAddress is opt-in, geocoded by Nominatim, not persisted or sent to AI; forceNew=true generates a new itinerary (counts toward rate limit), otherwise matching input returns cache
 GET /itinerary [auth] => last 10 itineraries
 GET /itinerary/{id} [auth] => Itinerary (owner only)
+DELETE /itinerary/{id} [auth] => delete an owned itinerary
+DELETE /itinerary [auth] => delete all of the current user's itineraries
 GET /articles -> paginated published
 GET /articles/{slug}
 GET /admin/stats [admin] => {users,restaurants,foods,reviews,searches7d}
@@ -60,20 +62,29 @@ DELETE /admin/articles/{id} [admin]
 GET /health => {status:"ok"}
 
 # External AI adapters (the ONLY files that touch our AI; owner plugs real URLs into .env)
-ENV: AI_SEARCH_URL, AI_SEARCH_KEY, AI_ITINERARY_URL, AI_ITINERARY_KEY, AI_TIMEOUT_MS=15000, AI_MIN_CONF=0.4, MOCK_AI=true
+ENV: AI_SEARCH_URL, AI_SEARCH_KEY, AI_ITINERARY_PROVIDER=deepseek, DEEPSEEK_API_KEY, DEEPSEEK_MODEL=deepseek-flash, AI_ITINERARY_DEEPSEEK_URL, AI_ITINERARY_DEEPSEEK_KEY, AI_ITINERARY_DEEPSEEK_MODEL, AI_ITINERARY_URL, AI_ITINERARY_KEY, AI_ITINERARY_MODEL, AI_ITINERARY_TIMEOUT_MS=120000, AI_ITINERARY_USE_BACKEND_DATA=false, OSM_OVERPASS_URL, OSM_NOMINATIM_URL, OSM_USER_AGENT, OSM_TIMEOUT_MS=10000, AI_TIMEOUT_MS=15000, AI_MIN_CONF=0.4, MOCK_AI=true
 1) server/app/adapters/ai_search.py
    Request: POST AI_SEARCH_URL multipart "image", header Authorization: Bearer AI_SEARCH_KEY
    Expected response: {predictions:[{label:string,confidence:number 0..1}]}
    Expose ONE function detect_foods(data:bytes, mime:str) -> list[{label,confidence}] and a clearly marked map_response() so the owner adapts other response shapes in one place.
    Logic: filter confidence>=AI_MIN_CONF, dedupe, top 5, map label->Food.ai_label; unknown labels go to unmatched. Timeout/error -> AI_UNAVAILABLE (503).
-2) server/app/adapters/ai_itinerary.py
-   Request JSON: {date, slots:["breakfast","lunch","snack","dinner"],
+2) server/app/adapters/ai_itinerary.py dispatches to groq_itinerary.py or deepseek_itinerary.py using AI_ITINERARY_PROVIDER
+   Provider defaults to deepseek. DeepSeek uses DEEPSEEK_API_KEY and DEEPSEEK_MODEL (default deepseek-flash); the endpoint defaults to https://api.deepseek.com/chat/completions.
+   AI_ITINERARY_DEEPSEEK_URL, AI_ITINERARY_DEEPSEEK_KEY, and AI_ITINERARY_DEEPSEEK_MODEL remain supported as compatibility settings; direct DEEPSEEK_* variables take priority.
+   Groq remains available only when explicitly selected and uses AI_ITINERARY_URL, AI_ITINERARY_KEY, AI_ITINERARY_MODEL.
+   Groq adapter: server/app/adapters/groq_itinerary.py
+   DeepSeek adapter: server/app/adapters/deepseek_itinerary.py
+   Chat Completions request: {model, messages:[system,user], response_format:{type:"json_object"}},
+   where the user message contains {date, slots:["breakfast","lunch","snack","dinner"],
      profile:{favFoods:[{id,name}],favRestaurantIds:[],topRatedRestaurantIds:[] (user rating>=4),recentSearchFoodIds:[] (last 20,deduped),avgPriceLevel},
-     candidates:[{id,name,district,priceLevel,open,close,mealSlots:[],foods:[name x<=3],rating}]}  // candidates <=40, pre-filtered by backend
-   Expected response: {plan:[{slot,restaurantId,foodId?,reason}]}
-   Expose generate_plan(payload) with a marked map_response().
+     prioritizeNearby:boolean, candidates:[{id,restaurant:{display-relevant fields,description<=160 chars},foodDetails:[{id,name,category,description<=100 chars,price,isSignature}],foodIds,eligibleSlots,rating,isFav,rated,matchesSearch,distanceFromAddressKm?}]}  // at most 12 compact candidates, up to 3 per valid meal slot; distance is provided only for an opted-in nearby address; eligibleSlots is precomputed from DB hours/meal slots; backend retains up to 40 full candidates for validation/fallback/snapshot
+   DeepSeek and Groq use the same request/response format. The selected provider key is required when MOCK_AI=false; DeepSeek model and endpoint have defaults.
+   Provider response content: {plan:[{slot,restaurantId,foodId?,reason}]}; adapter maps choices[0].message.content. The provider receives display data and returns candidate IDs, not generated restaurant facts.
+   Keep backend validation authoritative; invalid response, timeout, or unavailable AI -> FALLBACK.
    Backend validation of AI output (mandatory): restaurantId in candidates; each slot exactly once; no duplicate restaurant; open hours cover slot time (breakfast 06-09, lunch 11-13, snack 15-17, dinner 18-21); reason<=120 chars. Invalid/timeout/AI_UNAVAILABLE -> FALLBACK.
-   FALLBACK (pure code, in services/itinerary_fallback.py): score = 3*isFav + 2*(userRated>=4) + 1*matchesSearchedFood + ratingAvg/5; per slot choose top candidate whose meal_slots includes slot and not yet used. Cold-start user -> top rating_avg per slot. reason from template.
+   The backend builds each response stop from the exact selected candidate snapshot (no post-selection Restaurant/Food SQL lookup), stores that snapshot in itineraries.plan_json, and returns {slot,restaurant:Restaurant,food?:Food,reason} directly for FE rendering. Legacy ID-only itinerary rows remain readable through SQL hydration.
+   AI_ITINERARY_USE_BACKEND_DATA defaults to false: false searches OpenStreetMap via Overpass, retrying Nominatim when Overpass times out or returns no candidates; true selects backend restaurants. External places are snapshotted in the itinerary only (not inserted into restaurants); unavailable prices, ratings, and opening hours remain unknown. OSM attribution is displayed. The app does not scrape Google Images; it links to Google image search and may show a Wikimedia Commons image with attribution/license metadata.
+   FALLBACK (pure code, in services/itinerary_fallback.py): with nearbyAddress, prefer the shortest distance; otherwise score = 3*isFav + 2*(userRated>=4) + 1*matchesSearchedFood + ratingAvg/5; per slot choose an eligible candidate not yet used. Cold-start user -> top rating_avg per slot. reason from template.
    Candidate building: active restaurants only; prioritize favorites, rated, restaurants serving searched foods, fill by rating_avg up to 40.
-   Cost control: input_hash=sha1(userId+date+payload); same hash -> return stored Itinerary, no AI call. Rate limit: max 5 NEW itineraries per hour per user, counted from the itineraries table (cache hits do not count) -> 429 RATE_LIMIT.
+   Cost control: same user/date/profile/source and (when nearbyAddress is enabled) an HMAC of geocoded coordinates -> return stored Itinerary, no AI call; raw address is not included in the hash. forceNew=true adds a unique generation nonce to bypass cache. Rate limit: max 5 NEW itineraries per hour per user, counted from the itineraries table (cache hits do not count) -> 429 RATE_LIMIT.
    MOCK_AI=true: both adapters return deterministic fake data (search: first 2 seeded foods; itinerary: fallback logic) so everything works without the real AI.

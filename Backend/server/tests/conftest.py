@@ -14,6 +14,7 @@ from app.models import Food, Restaurant, RestaurantFood, User
 @pytest.fixture
 def client(monkeypatch):
     monkeypatch.setattr(settings, "mock_ai", True)
+    monkeypatch.setattr(settings, "ai_itinerary_use_backend_data", True)
     engine = create_engine(
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )

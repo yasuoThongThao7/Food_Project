@@ -8,7 +8,7 @@ __pycache__/
 .venv/
 venv/
 env/
-
+locust-results/
 # Python cache
 .pytest_cache/
 .mypy_cache/

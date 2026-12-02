@@ -49,6 +49,25 @@ export interface Restaurant {
   isActive: boolean;
 }
 
+export interface OSMItineraryRestaurant extends Omit<
+  Restaurant,
+  'openTime' | 'closeTime' | 'priceLevel' | 'ratingAvg' | 'ratingCount'
+> {
+  source: 'OPENSTREETMAP';
+  osmType: 'node' | 'way' | 'relation';
+  osmId: number;
+  osmUrl: string;
+  openTime: string | null;
+  closeTime: string | null;
+  openingHours: string | null;
+  priceLevel: null;
+  ratingAvg: null;
+  ratingCount: 0;
+  imageAttribution: string | null;
+  imageSourceUrl: string | null;
+  googleImageSearchUrl: string;
+}
+
 export type MealSlot = 'breakfast' | 'lunch' | 'snack' | 'dinner';
 
 export interface Review {
@@ -110,7 +129,7 @@ export interface SearchHistory {
 
 export interface ItineraryStop {
   slot: 'breakfast' | 'lunch' | 'snack' | 'dinner';
-  restaurant: Restaurant;
+  restaurant: Restaurant | OSMItineraryRestaurant;
   food?: Food;
   reason: string;
 }

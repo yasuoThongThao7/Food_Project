@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import json
 import threading
 import time
@@ -8,7 +9,7 @@ from typing import Any
 import logging
 import httpx
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 import io
@@ -16,6 +17,8 @@ import uuid
 from pathlib import Path
 from PIL import Image, ImageOps
 from app.adapters import ai_itinerary, ai_search
+from app.adapters import osm_itinerary
+from app.config import settings
 from app.core.deps import admin_user, current_user, optional_user
 from app.core.envelope import Envelope
 from app.core.errors import ApiError
@@ -52,7 +55,10 @@ router = APIRouter()
 auth_attempts: dict[str, list[float]] = {}
 _geocode_lock = threading.Lock()
 _last_geocode = 0.0
+_geocode_cache: dict[str, tuple[float, tuple[float, float]]] = {}
 _BBOX = (15.9, 16.2, 107.9, 108.35)
+_MAX_GROQ_CANDIDATES = 12
+_GROQ_CANDIDATES_PER_SLOT = 3
 logger = logging.getLogger(__name__)
 
 
@@ -154,27 +160,51 @@ def _page(query: Any, page: int, limit: int) -> tuple[list[Any], dict[str, int]]
 
 def _geocode(address: str) -> tuple[float, float]:
     global _last_geocode
+    normalized_address = address.strip()
+    cache_key = hmac.new(
+        settings.secret_key.encode(),
+        normalized_address.casefold().encode(),
+        hashlib.sha256,
+    ).hexdigest()
     if not _geocode_lock.acquire(timeout=20):
         raise ApiError(503, "AI_UNAVAILABLE", "Dịch vụ định vị tạm thời không khả dụng")
+    request_started = False
     try:
+        cached = _geocode_cache.get(cache_key)
+        if cached and time.monotonic() - cached[0] < 600:
+            return cached[1]
         wait = 1.0 - (time.monotonic() - _last_geocode)
         if wait > 0:
             time.sleep(wait)
+        request_started = True
         response = httpx.get(
-            "https://nominatim.openstreetmap.org/search",
-            params={"q": f"{address}, Da Nang, Vietnam", "format": "json", "limit": 1},
-            headers={"User-Agent": "DaNangFoodGuide/1.0 (admin geocoding)"},
-            timeout=10,
+            settings.osm_nominatim_url,
+            params={
+                "q": f"{normalized_address}, Da Nang, Vietnam",
+                "format": "jsonv2",
+                "limit": 1,
+                "countrycodes": "vn",
+            },
+            headers={"User-Agent": settings.osm_user_agent},
+            timeout=settings.osm_timeout_ms / 1000,
         )
         response.raise_for_status()
         results = response.json()
         if not results:
             raise ApiError(400, "VALIDATION", "Không tìm thấy địa chỉ tại Đà Nẵng")
-        return float(results[0]["lat"]), float(results[0]["lon"])
+        coordinates = float(results[0]["lat"]), float(results[0]["lon"])
+        _geocode_cache[cache_key] = (time.monotonic(), coordinates)
+        if len(_geocode_cache) > 500:
+            cutoff = time.monotonic() - 600
+            for key, (timestamp, _) in list(_geocode_cache.items()):
+                if timestamp < cutoff:
+                    _geocode_cache.pop(key, None)
+        return coordinates
     except (httpx.HTTPError, ValueError, KeyError) as exc:
         raise ApiError(400, "VALIDATION", "Không thể xác định tọa độ địa chỉ") from exc
     finally:
-        _last_geocode = time.monotonic()
+        if request_started:
+            _last_geocode = time.monotonic()
         _geocode_lock.release()
 
 
@@ -574,7 +604,9 @@ def remove_favorite(
     return success({"deleted": True})
 
 
-def _candidate_payload(db: Session, user: User) -> dict[str, Any]:
+def _candidate_profile(
+    db: Session, user: User
+) -> tuple[dict[str, Any], set[int], set[int], list[int]]:
     favorites = db.scalars(select(Favorite).where(Favorite.user_id == user.id)).all()
     favorite_restaurants = {row.target_id for row in favorites if row.target_type == "RESTAURANT"}
     favorite_food_ids = {row.target_id for row in favorites if row.target_type == "FOOD"}
@@ -601,16 +633,28 @@ def _candidate_payload(db: Session, user: User) -> dict[str, Any]:
         .join(Favorite, Favorite.target_id == Restaurant.id)
         .where(Favorite.user_id == user.id, Favorite.target_type == "RESTAURANT")
     )
+    profile = {
+        "favFoods": [{"id": food["id"], "name": food["name"]} for food in favorite_foods],
+        "favRestaurantIds": list(favorite_restaurants),
+        "topRatedRestaurantIds": list(rated),
+        "recentSearchFoodIds": searched,
+        "avgPriceLevel": float(avg_price) if avg_price is not None else None,
+    }
+    return profile, favorite_restaurants, rated, searched
+
+
+def _candidate_payload(db: Session, user: User) -> dict[str, Any]:
+    profile, favorite_restaurants, rated, searched = _candidate_profile(db, user)
+    search_match_ids: set[int] = set(searched)
     restaurants = db.scalars(
         select(Restaurant)
         .where(Restaurant.is_active.is_(True))
         .order_by(Restaurant.rating_avg.desc())
     ).all()
     enriched: list[dict[str, Any]] = []
-    search_match_ids: set[int] = set(searched)
     for restaurant in restaurants:
         links = db.execute(
-            select(RestaurantFood.food_id, Food.name)
+            select(RestaurantFood, Food)
             .join(Food, Food.id == RestaurantFood.food_id)
             .where(RestaurantFood.restaurant_id == restaurant.id, Food.is_active.is_(True))
             .limit(3)
@@ -624,12 +668,21 @@ def _candidate_payload(db: Session, user: User) -> dict[str, Any]:
                 "open": restaurant.open_time,
                 "close": restaurant.close_time,
                 "mealSlots": restaurant.meal_slots.split(","),
-                "foods": [row.name for row in links],
-                "foodIds": [row.food_id for row in links],
+                "foods": [food.name for _, food in links],
+                "foodIds": [food.id for _, food in links],
+                "foodDetails": [
+                    {
+                        **food_json(food),
+                        "price": link.price,
+                        "isSignature": link.is_signature,
+                    }
+                    for link, food in links
+                ],
+                "restaurant": restaurant_json(restaurant),
                 "rating": restaurant.rating_avg,
                 "isFav": restaurant.id in favorite_restaurants,
                 "rated": restaurant.id in rated,
-                "matchesSearch": bool({row.food_id for row in links} & search_match_ids),
+                "matchesSearch": bool({food.id for _, food in links} & search_match_ids),
             }
         )
     enriched.sort(
@@ -641,46 +694,198 @@ def _candidate_payload(db: Session, user: User) -> dict[str, Any]:
         )
     )
     candidates = enriched[:40]
-    return {
-        "profile": {
-            "favFoods": [{"id": food["id"], "name": food["name"]} for food in favorite_foods],
-            "favRestaurantIds": list(favorite_restaurants),
-            "topRatedRestaurantIds": list(rated),
-            "recentSearchFoodIds": searched,
-            "avgPriceLevel": float(avg_price) if avg_price is not None else None,
-        },
-        "candidates": candidates,
+    return {"profile": profile, "candidates": candidates}
+
+
+def _osm_candidate_payload(
+    db: Session, user: User, nearby_origin: tuple[float, float] | None = None
+) -> dict[str, Any]:
+    profile, _, _, _ = _candidate_profile(db, user)
+    try:
+        places = osm_itinerary.search_restaurants(nearby_origin)
+    except osm_itinerary.OSMDataError as exc:
+        raise ApiError(503, "AI_UNAVAILABLE", str(exc)) from exc
+
+    candidates: list[dict[str, Any]] = []
+    for index, place in enumerate(places[:40], start=1):
+        candidate_id = -index
+        restaurant = {
+            **place,
+            "id": candidate_id,
+            "slug": f"osm-{place['osmType']}-{place['osmId']}",
+            "source": "OPENSTREETMAP",
+        }
+        candidates.append(
+            {
+                "id": candidate_id,
+                "name": place["name"],
+                "district": place["district"],
+                "priceLevel": None,
+                "open": place["openTime"] or "00:00",
+                "close": place["closeTime"] or "23:59",
+                "mealSlots": place["eligibleSlots"],
+                "hoursKnown": place["hoursKnown"],
+                "foods": [],
+                "foodIds": [],
+                "foodDetails": [],
+                "restaurant": restaurant,
+                "rating": None,
+                "isFav": False,
+                "rated": False,
+                "matchesSearch": False,
+            }
+        )
+
+    if not candidates:
+        raise ApiError(
+            503, "AI_UNAVAILABLE", "OpenStreetMap hiện không có quán phù hợp để tạo lộ trình"
+        )
+    return {"profile": profile, "candidates": candidates}
+
+
+def _groq_candidates(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    selected: list[dict[str, Any]] = []
+    selected_ids: set[int] = set()
+
+    for slot, (start, end, _) in SLOTS.items():
+        for _ in range(_GROQ_CANDIDATES_PER_SLOT):
+            candidate = next(
+                (
+                    row
+                    for row in candidates
+                    if row["id"] not in selected_ids
+                    and slot in row["mealSlots"]
+                    and row["open"] <= start
+                    and row["close"] >= end
+                ),
+                None,
+            )
+            if candidate is None or len(selected) >= _MAX_GROQ_CANDIDATES:
+                break
+            selected.append(candidate)
+            selected_ids.add(candidate["id"])
+        if len(selected) >= _MAX_GROQ_CANDIDATES:
+            break
+
+    return selected
+
+
+def _groq_candidate(candidate: dict[str, Any]) -> dict[str, Any]:
+    restaurant = candidate["restaurant"]
+    restaurant_details = {
+        key: restaurant[key]
+        for key in (
+            "id",
+            "name",
+            "address",
+            "district",
+            "lat",
+            "lng",
+            "openTime",
+            "closeTime",
+            "priceLevel",
+            "ratingAvg",
+            "description",
+        )
     }
+    restaurant_details["description"] = restaurant_details["description"][:160]
+    food_details = [
+        {
+            key: food[key]
+            for key in ("id", "name", "category", "description")
+        }
+        | {"price": food["price"], "isSignature": food["isSignature"]}
+        for food in candidate["foodDetails"]
+    ]
+    for food in food_details:
+        food["description"] = food["description"][:100]
+    eligible_slots = [
+    slot
+    for slot, (start, end, _) in SLOTS.items()
+    if slot in candidate["mealSlots"]
+    and candidate["open"] <= start
+    and candidate["close"] >= end
+    ]
+    result = {
+        "id": candidate["id"],
+        "restaurant": restaurant_details,
+        "foodDetails": food_details,
+        "foodIds": candidate["foodIds"],
+        "eligibleSlots": eligible_slots,
+        "hoursKnown": candidate.get("hoursKnown", True),
+        "rating": candidate["rating"],
+        "isFav": candidate["isFav"],
+        "rated": candidate["rated"],
+        "matchesSearch": candidate["matchesSearch"],
+    }
+    if "distanceFromAddressKm" in candidate:
+        result["distanceFromAddressKm"] = candidate["distanceFromAddressKm"]
+    return result
 
 
-def _validate_ai_plan(plan: list[dict[str, object]], candidates: list[dict[str, Any]]) -> bool:
+def _ai_plan_validation_error(
+    plan: list[dict[str, object]], candidates: list[dict[str, Any]]
+) -> str | None:
     candidate_map = {int(row["id"]): row for row in candidates}
-    if len(plan) != len(SLOTS) or {row.get("slot") for row in plan} != set(SLOTS):
-        return False
+    if len(plan) != len(SLOTS):
+        return f"expected {len(SLOTS)} stops, got {len(plan)}"
+    slots = [row.get("slot") for row in plan]
+    if any(not isinstance(slot, str) for slot in slots) or set(slots) != set(SLOTS):
+        return "plan must contain each required meal slot exactly once"
+
     restaurants: set[int] = set()
     for row in plan:
         try:
             rid = int(row["restaurantId"])
             slot = str(row["slot"])
-            candidate = candidate_map[rid]
+            candidate = candidate_map.get(rid)
             reason = row["reason"]
-            if (
-                rid in restaurants
-                or not isinstance(reason, str)
-                or len(reason) > 120
-                or slot not in candidate["mealSlots"]
-            ):
-                return False
+            if candidate is None:
+                return f"restaurantId {rid} is not in the database candidates"
+            if rid in restaurants:
+                return f"restaurantId {rid} is used more than once"
+            if not isinstance(reason, str) or len(reason) > 120:
+                return f"reason for {slot} must be a string of at most 120 characters"
+            if slot not in candidate["mealSlots"]:
+                return f"restaurantId {rid} does not serve the {slot} meal slot"
             start, end, _ = SLOTS[slot]
             if candidate["open"] > start or candidate["close"] < end:
-                return False
+                return (
+                    f"restaurantId {rid} is open {candidate['open']}-{candidate['close']}, "
+                    f"but {slot} requires {start}-{end}"
+                )
             food_id = row.get("foodId")
             if food_id is not None and int(food_id) not in candidate["foodIds"]:
-                return False
+                return f"foodId {food_id} does not belong to restaurantId {rid}"
             restaurants.add(rid)
         except (KeyError, TypeError, ValueError):
-            return False
-    return True
+            return "plan contains an invalid restaurantId, slot, or foodId"
+    return None
+
+
+def _snapshot_plan(
+    plan: list[dict[str, object]], candidates: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    candidate_map = {int(row["id"]): row for row in candidates}
+    snapshots: list[dict[str, Any]] = []
+    for row in plan:
+        candidate = candidate_map[int(row["restaurantId"])]
+        snapshot: dict[str, Any] = {
+            "slot": row["slot"],
+            "restaurant": candidate["restaurant"],
+            "reason": row["reason"],
+        }
+        food_id = row.get("foodId")
+        if food_id is not None:
+            food = next(
+                (item for item in candidate["foodDetails"] if item["id"] == int(food_id)),
+                None,
+            )
+            if food is None:
+                raise ValueError("Selected food is missing from restaurant candidate")
+            snapshot["food"] = food
+        snapshots.append(snapshot)
+    return snapshots
 
 
 @router.post("/itinerary/generate", tags=["itinerary"], response_model=Envelope[dict[str, Any]])
@@ -693,10 +898,71 @@ def generate_itinerary(
         raise ApiError(400, "VALIDATION", "Ngày không hợp lệ") from exc
     if payload.date and chosen_date.isoformat() != payload.date:
         raise ApiError(400, "VALIDATION", "Ngày phải theo định dạng YYYY-MM-DD")
-    context = _candidate_payload(db, user)
-    ai_payload: dict[str, Any] = {"date": chosen_date.isoformat(), "slots": list(SLOTS), **context}
-    encoded = json.dumps(ai_payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    nearby_origin = None
+    if payload.nearby_address:
+        nearby_origin = _geocode(payload.nearby_address)
+        _validate_coordinates(*nearby_origin)
+
+    use_backend_data = settings.ai_itinerary_use_backend_data
+    context = (
+        _candidate_payload(db, user)
+        if use_backend_data
+        else _osm_candidate_payload(db, user, nearby_origin)
+    )
+    candidate_pool = context["candidates"]
+    if nearby_origin:
+        candidate_pool = [
+            {
+                **candidate,
+                "distanceFromAddressKm": round(
+                    osm_itinerary.distance_km(
+                        nearby_origin,
+                        candidate["restaurant"]["lat"],
+                        candidate["restaurant"]["lng"],
+                    ),
+                    2,
+                ),
+            }
+            for candidate in candidate_pool
+        ]
+        candidate_pool.sort(key=lambda candidate: candidate["distanceFromAddressKm"])
+    selected_candidates = _groq_candidates(candidate_pool)
+    if not use_backend_data and any(
+        not any(slot in candidate["mealSlots"] for candidate in selected_candidates)
+        for slot in SLOTS
+    ):
+        raise ApiError(
+            503,
+            "AI_UNAVAILABLE",
+            "OpenStreetMap chưa có đủ quán để ghép các khung giờ trong lộ trình",
+        )
+    ai_payload: dict[str, Any] = {
+        "date": chosen_date.isoformat(),
+        "slots": list(SLOTS),
+        "profile": {
+            **context["profile"],
+            **({"prioritizeNearby": True} if nearby_origin else {}),
+        },
+        "prioritizeNearby": nearby_origin is not None,
+        "candidates": [_groq_candidate(row) for row in selected_candidates],
+    }
+    hash_payload = {"date": chosen_date.isoformat(), "slots": list(SLOTS), **context}
+    if nearby_origin:
+        hash_payload = {
+            "date": chosen_date.isoformat(),
+            "slots": list(SLOTS),
+            "profile": context["profile"],
+            "useBackendData": use_backend_data,
+        }
+    encoded = json.dumps(hash_payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     hash_input = f"{user.id}{chosen_date.isoformat()}{encoded}"
+    if nearby_origin:
+        location_fingerprint = hmac.new(
+            settings.secret_key.encode(),
+            f"{user.id}:{nearby_origin[0]:.4f}:{nearby_origin[1]:.4f}".encode(),
+            hashlib.sha256,
+        ).hexdigest()
+        hash_input += location_fingerprint
     if payload.force_new:
         hash_input += uuid.uuid4().hex
     input_hash = hashlib.sha1(hash_input.encode()).hexdigest()
@@ -722,9 +988,19 @@ def generate_itinerary(
     if count >= 5:
         raise ApiError(429, "RATE_LIMIT", "Bạn đã tạo tối đa 5 lịch trình trong một giờ")
     try:
-        plan = ai_itinerary.generate_plan(ai_payload)
-        if not _validate_ai_plan(plan, context["candidates"]):
-            raise ValueError("Invalid AI plan")
+        selected_plan = ai_itinerary.generate_plan(ai_payload)
+        validation_error = _ai_plan_validation_error(selected_plan, context["candidates"])
+        if validation_error:
+            logger.warning(
+                "AI itinerary plan rejected by backend validation (%s): %s",
+                validation_error,
+                json.dumps(selected_plan, ensure_ascii=False, separators=(",", ":")),
+            )
+            raise ValueError(validation_error)
+        logger.info(
+            "AI itinerary plan accepted: %s",
+            json.dumps(selected_plan, ensure_ascii=False, separators=(",", ":")),
+        )
         source = "AI"
     except (ApiError, ValueError, TypeError, KeyError) as exc:
         logger.warning(
@@ -734,8 +1010,18 @@ def generate_itinerary(
         )
         from app.services.itinerary_fallback import build_fallback
 
-        plan = build_fallback(ai_payload)
+        fallback_payload = hash_payload
+        if nearby_origin:
+            fallback_payload = {
+                **hash_payload,
+                "profile": {**context["profile"], "prioritizeNearby": True},
+                "candidates": candidate_pool,
+            }
+        selected_plan = build_fallback(fallback_payload)
         source = "FALLBACK"
+    plan = _snapshot_plan(selected_plan, context["candidates"])
+    if not use_backend_data:
+        osm_itinerary.add_commons_images(plan)
     itinerary = Itinerary(
         user_id=user.id,
         date=chosen_date.isoformat(),
@@ -752,6 +1038,17 @@ def generate_itinerary(
 def _itinerary_json(db: Session, itinerary: Itinerary) -> dict[str, Any]:
     plan: list[dict[str, Any]] = []
     for row in itinerary.plan_json:
+        restaurant_snapshot = row.get("restaurant")
+        if isinstance(restaurant_snapshot, dict):
+            item: dict[str, Any] = {
+                "slot": row["slot"],
+                "restaurant": restaurant_snapshot,
+                "reason": row["reason"],
+            }
+            if isinstance(row.get("food"), dict):
+                item["food"] = row["food"]
+            plan.append(item)
+            continue
         restaurant = db.get(Restaurant, int(row["restaurantId"]))
         if restaurant is None:
             continue
@@ -787,6 +1084,29 @@ def get_itinerary(
     if itinerary.user_id != user.id:
         raise ApiError(403, "FORBIDDEN", "Bạn không có quyền xem lịch trình này")
     return success(_itinerary_json(db, itinerary))
+
+
+@router.delete("/itinerary", tags=["itinerary"], response_model=Envelope[dict[str, int]])
+def delete_itineraries(
+    db: Session = Depends(get_db), user: User = Depends(current_user)
+) -> dict[str, Any]:
+    result = db.execute(delete(Itinerary).where(Itinerary.user_id == user.id))
+    db.commit()
+    return success({"deletedCount": max(result.rowcount or 0, 0)})
+
+
+@router.delete(
+    "/itinerary/{id}", tags=["itinerary"], response_model=Envelope[dict[str, bool]]
+)
+def delete_itinerary(
+    id: int, db: Session = Depends(get_db), user: User = Depends(current_user)
+) -> dict[str, Any]:
+    itinerary = get_or_404(db, Itinerary, id)
+    if itinerary.user_id != user.id:
+        raise ApiError(403, "FORBIDDEN", "Bạn không có quyền xóa lịch trình này")
+    db.delete(itinerary)
+    db.commit()
+    return success({"deleted": True})
 
 
 @router.get("/articles", tags=["articles"], response_model=Envelope[list[dict[str, Any]]])

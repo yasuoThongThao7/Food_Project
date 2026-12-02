@@ -47,6 +47,17 @@ class BanInput(InputModel):
 class ItineraryInput(InputModel):
     date: str | None = None
     force_new: bool = False
+    nearby_address: str | None = Field(default=None, min_length=1, max_length=240)
+
+    @field_validator("nearby_address")
+    @classmethod
+    def valid_nearby_address(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        if not value:
+            raise ValueError("nearbyAddress must not be blank")
+        return value
 
 
 class FoodInput(InputModel):

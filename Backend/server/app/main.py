@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -13,6 +15,8 @@ from app.core.errors import (
     validation_error_handler,
 )
 from app.routers.api import router
+
+logging.basicConfig(level=logging.INFO)
 
 app = FastAPI(title="Da Nang Food Guide API", redirect_slashes=False)
 app.add_middleware(

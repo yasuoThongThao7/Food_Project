@@ -2,15 +2,16 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  clearSearchHistory, generateItinerary, getFavorites, getItineraries,
-  getItinerary, getSearchHistory, login, register, removeFavorite
+  clearSearchHistory, deleteAllItineraries, deleteItinerary, generateItinerary,
+  getFavorites, getItineraries, getItinerary, getSearchHistory, login, register,
+  removeFavorite
 } from '../api/endpoints';
 import { ApiError, saveToken } from '../api/http';
 import { queryKeys } from '../api/queryKeys';
-import type { Itinerary, ItineraryStop } from '../api/types';
+import type { Itinerary, ItineraryStop, OSMItineraryRestaurant } from '../api/types';
 import {
-  AuthLayout, DataState, Form, FormField, FormMessage, MapPanel, PageHeading,
-  RestaurantCard, StarRating
+  AuthLayout, ConfirmModal, DataState, Form, FormField, FormMessage, MapPanel,
+  PageHeading, RestaurantCard, StarRating
 } from '../components/Shared';
 
 export function LoginPage() {
@@ -97,6 +98,11 @@ export function ItineraryPage() {
   const [generated, setGenerated] = useState<Itinerary | null>(null);
   const [progress, setProgress] = useState(0);
   const [generationNotice, setGenerationNotice] = useState('');
+  const [prioritizeNearby, setPrioritizeNearby] = useState(false);
+  const [nearbyAddress, setNearbyAddress] = useState('');
+  const [addressError, setAddressError] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<number | null>(null);
+  const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
   const history = useQuery({ queryKey: queryKeys.itineraries, queryFn: getItineraries });
   const favorites = useQuery({ queryKey: queryKeys.favorites, queryFn: getFavorites });
   const searchHistory = useQuery({ queryKey: queryKeys.history, queryFn: getSearchHistory });
@@ -119,9 +125,30 @@ export function ItineraryPage() {
       void client.invalidateQueries({ queryKey: queryKeys.itineraries });
     }
   });
+  const removeOne = useMutation({
+    mutationFn: deleteItinerary,
+    onSuccess: (_, id) => {
+      setDeleteTarget(null);
+      if (activeId === id) {
+        setActiveId(null);
+        setGenerated(null);
+      }
+      client.removeQueries({ queryKey: queryKeys.itinerary(id) });
+      void client.invalidateQueries({ queryKey: queryKeys.itineraries });
+    }
+  });
+  const removeAll = useMutation({
+    mutationFn: deleteAllItineraries,
+    onSuccess: () => {
+      setConfirmDeleteAll(false);
+      setActiveId(null);
+      setGenerated(null);
+      void client.invalidateQueries({ queryKey: queryKeys.itineraries });
+    }
+  });
   useEffect(() => {
     if (!generate.isPending) return;
-    const timer = window.setInterval(() => setProgress((current) => Math.min(current + 1, 15)), 1000);
+    const timer = window.setInterval(() => setProgress((current) => Math.min(current + 1, 120)), 1000);
     return () => window.clearInterval(timer);
   }, [generate.isPending]);
   const itinerary = generated?.id === activeId ? generated : selected.data;
@@ -132,23 +159,55 @@ export function ItineraryPage() {
   })), [sortedPlan]);
   const noPreferences = !favorites.data?.foods.length && !favorites.data?.restaurants.length && !searchHistory.data?.length;
   const create = (forceNew = false) => {
+    const input: { forceNew?: boolean; nearbyAddress?: string } = {};
+    if (forceNew) input.forceNew = true;
+    if (prioritizeNearby) {
+      const address = nearbyAddress.trim();
+      if (!address) {
+        setAddressError('Vui lòng nhập địa chỉ để ưu tiên quán gần bạn.');
+        return;
+      }
+      input.nearbyAddress = address;
+    }
+    setAddressError('');
     setGenerated(null);
     setActiveId(null);
     setGenerationNotice('');
-    generate.mutate(forceNew ? { forceNew: true } : {});
+    generate.mutate(input);
   };
   return <div className="content-page"><PageHeading eyebrow="Lịch trình ẩm thực" title="Một ngày ăn ngon ở Đà Nẵng" description="Lộ trình riêng với những món ngon và quán ăn địa phương." action={<button className="button primary" onClick={() => create(Boolean(itinerary))} disabled={generate.isPending}>{generate.isPending ? 'Đang tạo...' : itinerary ? '↻ Tạo lại' : '✦ Tạo lộ trình hôm nay'}</button>} />
     {noPreferences && <div className="hint-banner"><span>💡</span><p>Thêm món yêu thích, đánh giá quán hoặc tìm món bằng ảnh để gợi ý ngày càng hợp gu hơn nhé.</p></div>}
-    {generate.isPending && <div className="generating-card"><div className="spinner" /><div><strong>Đang chuẩn bị hành trình ngon lành...</strong><p>Chúng mình đang chọn quán, cân đối thời gian và sắp xếp lộ trình. Thường mất khoảng 15 giây.</p><div className="progress-track"><span style={{ width: `${Math.min(progress / 15 * 100, 95)}%` }} /></div></div></div>}
+    <section className="nearby-preference">
+      <label className="nearby-toggle"><input type="checkbox" checked={prioritizeNearby} onChange={(event) => { setPrioritizeNearby(event.target.checked); setAddressError(''); }} /><span><strong>Ưu tiên quán gần địa chỉ của tôi</strong><small>Chỉ sử dụng khi bạn bật tùy chọn này.</small></span></label>
+      {prioritizeNearby && <div className="nearby-address"><FormField label="Địa chỉ gần bạn"><input value={nearbyAddress} maxLength={240} autoComplete="street-address" onChange={(event) => setNearbyAddress(event.target.value)} placeholder="Ví dụ: 12 Lê Duẩn, Đà Nẵng" /></FormField><p>Địa chỉ chỉ được dùng để tìm tọa độ qua OpenStreetMap, không lưu vào lịch sử và không gửi cho AI.</p></div>}
+      {addressError && <p className="form-error" role="alert">{addressError}</p>}
+    </section>
+    {generate.isPending && <div className="generating-card"><div className="spinner" /><div><strong>Đang chuẩn bị hành trình ngon lành...</strong><p>Chúng mình đang tìm quán, cân đối thời gian và sắp xếp lộ trình. Có thể mất đến 2 phút khi AI phản hồi chậm.</p><div className="progress-track"><span style={{ width: `${Math.min(progress / 120 * 95, 95)}%` }} /></div></div></div>}
     {generate.error && <div className="inline-state error-state" role="alert"><p>{generate.error instanceof ApiError && generate.error.status === 429 ? 'Bạn tạo quá nhiều, thử lại sau nhé.' : generate.error.message}</p><button className="button small" onClick={() => create(Boolean(itinerary))}>Thử lại</button></div>}
     {generationNotice && <p className="inline-state" role="status">{generationNotice}</p>}
     {itinerary && <><div className="itinerary-date"><span>{new Date(`${itinerary.date}T00:00:00`).toLocaleDateString('vi-VN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span></div><div className="itinerary-layout"><div className="timeline">{sortedPlan.map((stop, index) => <StopCard key={`${stop.slot}-${stop.restaurant.id}`} stop={stop} order={index + 1} fallback={itinerary.source === 'FALLBACK'} />)}</div>{markers.length > 0 && <div className="itinerary-map"><MapPanel markers={markers} polyline /><p>Hành trình các quán theo thứ tự ghé thăm</p></div>}</div></>}
     {!itinerary && !generate.isPending && !generate.error && <div className="itinerary-intro"><div className="itinerary-illustration">🗺️</div><h2>Sẵn sàng cho một ngày thật ngon?</h2><p>Để chúng mình chọn món ngon, quán thú vị và nối thành một hành trình vừa vặn.</p><button className="button primary" onClick={() => create()}>Tạo lộ trình hôm nay ✦</button></div>}
-    <section className="previous-trips"><div className="section-title"><div><span className="eyebrow">Những chuyến đi trước</span><h2>Lộ trình đã tạo</h2></div></div><DataState loading={history.isLoading} error={history.error} empty={!history.data?.length} retry={() => void history.refetch()}><div className="trip-list">{history.data?.map((trip) => <button key={trip.id} className={activeId === trip.id ? 'trip-item active' : 'trip-item'} onClick={() => { setGenerated(null); setActiveId(trip.id); }}><span className="trip-emoji">🍜</span><span><strong>{new Date(`${trip.date}T00:00:00`).toLocaleDateString('vi-VN', { day: 'numeric', month: 'long' })}</strong><small>{trip.plan.length} điểm dừng · {trip.source === 'FALLBACK' ? 'Gợi ý theo đánh giá' : 'Gợi ý AI'}</small></span><span>→</span></button>)}</div></DataState></section>
+    <section className="previous-trips"><div className="section-title"><div><span className="eyebrow">Những chuyến đi trước</span><h2>Lộ trình đã tạo</h2></div>{history.data?.length ? <button className="button small danger" onClick={() => setConfirmDeleteAll(true)}>Xóa toàn bộ</button> : null}</div><DataState loading={history.isLoading} error={history.error} empty={!history.data?.length} retry={() => void history.refetch()}><div className="trip-list">{history.data?.map((trip) => <div key={trip.id} className="trip-item-row"><button className={activeId === trip.id ? 'trip-item active' : 'trip-item'} onClick={() => { setGenerated(null); setActiveId(trip.id); }}><span className="trip-emoji">🍜</span><span><strong>{new Date(`${trip.date}T00:00:00`).toLocaleDateString('vi-VN', { day: 'numeric', month: 'long' })}</strong><small>{trip.plan.length} điểm dừng · {trip.source === 'FALLBACK' ? 'Gợi ý theo đánh giá' : 'Gợi ý AI'}</small></span><span>→</span></button><button className="trip-delete" aria-label="Xóa lộ trình" onClick={() => setDeleteTarget(trip.id)}>×</button></div>)}</div></DataState></section>
+    {deleteTarget !== null && <ConfirmModal title="Xóa lộ trình này?" danger confirmText="Xóa lộ trình" onCancel={() => { setDeleteTarget(null); removeOne.reset(); }} onConfirm={() => removeOne.mutate(deleteTarget)}><p>Lộ trình sẽ bị xóa khỏi lịch sử của bạn.</p>{removeOne.error && <p className="form-error">{removeOne.error.message}</p>}</ConfirmModal>}
+    {confirmDeleteAll && <ConfirmModal title="Xóa toàn bộ lịch sử lộ trình?" danger confirmText="Xóa toàn bộ" onCancel={() => { setConfirmDeleteAll(false); removeAll.reset(); }} onConfirm={() => removeAll.mutate()}><p>Tất cả lộ trình đã lưu sẽ bị xóa. Thao tác này không thể hoàn tác.</p>{removeAll.error && <p className="form-error">{removeAll.error.message}</p>}</ConfirmModal>}
   </div>;
 }
 
 function StopCard({ stop, order, fallback }: { stop: ItineraryStop; order: number; fallback: boolean }) {
   const slot = slots[stop.slot];
-  return <article className="stop-card"><div className="stop-marker">{order}</div><div className="stop-content"><div className="stop-header"><span>{slot.emoji} {slot.label}</span><small>{slot.time}</small></div>{fallback && <span className="fallback-badge">Gợi ý theo đánh giá</span>}<Link to={`/restaurants/${stop.restaurant.id}`} className="stop-restaurant"><img src={stop.restaurant.imageUrl} alt={stop.restaurant.name} /><span><strong>{stop.restaurant.name}</strong><small>{stop.restaurant.address}</small></span><span className="stop-arrow">↗</span></Link><div className="stop-details">{stop.food && <span>🍲 {stop.food.name}</span>}<span>{'₫'.repeat(stop.restaurant.priceLevel)}</span><StarRating rating={stop.restaurant.ratingAvg} size="small" /></div><p className="stop-reason">“{stop.reason}”</p><a className="text-link" target="_blank" rel="noreferrer" href={`https://www.openstreetmap.org/directions?to=${stop.restaurant.lat},${stop.restaurant.lng}`}>Chỉ đường →</a></div></article>;
+  const isOSMRestaurant = (restaurant: ItineraryStop['restaurant']): restaurant is OSMItineraryRestaurant =>
+    'source' in restaurant && restaurant.source === 'OPENSTREETMAP';
+  const osmRestaurant = isOSMRestaurant(stop.restaurant) ? stop.restaurant : null;
+  const databaseRestaurant = isOSMRestaurant(stop.restaurant) ? null : stop.restaurant;
+  return <article className="stop-card"><div className="stop-marker">{order}</div><div className="stop-content"><div className="stop-header"><span>{slot.emoji} {slot.label}</span><small>{slot.time}</small></div>{fallback && <span className="fallback-badge">Gợi ý theo đánh giá</span>}
+    {osmRestaurant ? <a href={osmRestaurant.osmUrl} target="_blank" rel="noreferrer" className="stop-restaurant"><ExternalPlaceImage restaurant={osmRestaurant} /><span><strong>{osmRestaurant.name}</strong><small>{osmRestaurant.address}</small></span><span className="stop-arrow">↗</span></a> : databaseRestaurant && <Link to={`/restaurants/${databaseRestaurant.id}`} className="stop-restaurant"><img src={databaseRestaurant.imageUrl} alt={databaseRestaurant.name} /><span><strong>{databaseRestaurant.name}</strong><small>{databaseRestaurant.address}</small></span><span className="stop-arrow">↗</span></Link>}
+    <div className="stop-details">{stop.food && <span>🍲 {stop.food.name}</span>}{osmRestaurant ? <><span>Giá chưa có dữ liệu</span><span>Chưa có đánh giá</span><span>{osmRestaurant.openingHours || 'Chưa có giờ mở cửa'}</span></> : databaseRestaurant && <><span>{'₫'.repeat(databaseRestaurant.priceLevel)}</span><StarRating rating={databaseRestaurant.ratingAvg} size="small" /></>}</div>
+    {osmRestaurant && <div className="stop-attribution"><a href={osmRestaurant.osmUrl} target="_blank" rel="noreferrer">Dữ liệu © OpenStreetMap contributors</a>{osmRestaurant.imageAttribution && osmRestaurant.imageSourceUrl && <a href={osmRestaurant.imageSourceUrl} target="_blank" rel="noreferrer">Ảnh: {osmRestaurant.imageAttribution}</a>}<a href={osmRestaurant.googleImageSearchUrl} target="_blank" rel="noreferrer">Tìm ảnh trên Google</a></div>}
+    <p className="stop-reason">“{stop.reason}”</p><a className="text-link" target="_blank" rel="noreferrer" href={`https://www.openstreetmap.org/directions?to=${stop.restaurant.lat},${stop.restaurant.lng}`}>Chỉ đường →</a></div></article>;
+}
+
+function ExternalPlaceImage({ restaurant }: { restaurant: OSMItineraryRestaurant }) {
+  return restaurant.imageUrl
+    ? <img src={restaurant.imageUrl} alt={restaurant.name} />
+    : <span className="stop-image-placeholder" role="img" aria-label="Chưa có ảnh quán">🍜</span>;
 }
