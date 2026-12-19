@@ -680,3 +680,61 @@ td > small { margin-top: 4px; color: #918679; font-size: 9px; }
   .home-itinerary-banner h2 { font-size: 24px; }
   .home-article-grid { grid-template-columns: 1fr; }
 }
+
+/* Modern catalog pages for food and restaurant discovery */
+.catalog-page { width: 100%; max-width: 1200px; padding-top: 38px; }
+.catalog-header { display: flex; align-items: end; justify-content: space-between; gap: 30px; margin-bottom: 24px; }
+.catalog-kicker { color: #d97757; font-size: 10px; font-weight: 800; letter-spacing: 1.7px; }
+.catalog-header h1 { margin: 8px 0 8px; color: #27231e; font-family: Georgia, serif; font-size: 42px; line-height: 1.05; }
+.catalog-header p { margin: 0; color: #756d64; font-size: 13px; }
+.catalog-header-stat { flex: 0 0 auto; display: grid; gap: 2px; min-width: 140px; padding: 14px 16px; border-left: 2px solid #d97757; }
+.catalog-header-stat strong { color: #315c55; font-family: Georgia, serif; font-size: 26px; }
+.catalog-header-stat span { color: #8b8177; font-size: 9px; }
+.catalog-search-panel { margin-bottom: 22px; padding: 14px; border: 1px solid #e8e5df; border-radius: 16px; background: #fff; box-shadow: 0 12px 35px #51443612; }
+.catalog-search-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 52px; }
+.catalog-search-icon { color: #315c55; font-size: 24px; text-align: center; }
+.catalog-search-row .search-box { width: 100%; max-width: none; height: 52px; padding: 0 14px; border: 1px solid #ece8e1; border-radius: 11px; background: #fff; }
+.catalog-search-row .search-box input { font-size: 15px; }
+.catalog-search-hint { margin-right: 10px; color: #aaa198; font-size: 9px; }
+.catalog-pills { padding-top: 12px; border-top: 1px solid #f0ede8; }
+.catalog-pills .pill { padding: 8px 13px; border-color: #ece8e1; color: #675f56; background: #fafafa; }
+.catalog-pills .pill.active { border-color: #315c55; background: #315c55; color: #fff; }
+.catalog-results-heading { display: flex; align-items: end; justify-content: space-between; margin: 26px 0 14px; }
+.catalog-results-heading div { display: grid; gap: 3px; }
+.catalog-results-heading strong { color: #302921; font-size: 13px; }
+.catalog-results-heading span { color: #978d82; font-size: 10px; }
+.catalog-view-all, .catalog-clear { border: 0; background: transparent; color: #315c55; font-size: 10px; font-weight: 700; cursor: pointer; }
+.catalog-food-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; }
+.catalog-restaurant-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.catalog-page .food-card, .catalog-page .restaurant-card { border-color: #ece8e1; border-radius: 16px; box-shadow: 0 8px 24px #5144360b; }
+.catalog-page .food-card > a > img { height: 190px; }
+.catalog-page .restaurant-image { height: 210px; }
+.restaurant-search-panel { padding: 12px 14px 14px; }
+.restaurant-search-panel .catalog-search-row { border-bottom: 1px solid #f0ede8; padding-bottom: 10px; }
+.catalog-filter-row { display: grid; grid-template-columns: repeat(3, minmax(120px, 180px)) 1fr auto; align-items: end; gap: 10px; padding-top: 12px; }
+.catalog-filter-row label { display: grid; gap: 5px; color: #81776d; font-size: 9px; font-weight: 700; }
+.catalog-filter-row select { height: 38px; width: 100%; padding: 0 10px; border: 1px solid #e6e1da; border-radius: 9px; background: #fff; color: #40382f; font-size: 11px; }
+.catalog-clear { align-self: end; height: 38px; padding: 0 8px; white-space: nowrap; }
+
+@media (max-width: 900px) {
+  .catalog-food-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .catalog-restaurant-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .catalog-filter-row { grid-template-columns: repeat(3, 1fr) auto; }
+}
+
+@media (max-width: 640px) {
+  .catalog-page { padding-top: 24px; }
+  .catalog-header { align-items: flex-start; }
+  .catalog-header h1 { font-size: 34px; }
+  .catalog-header-stat { display: none; }
+  .catalog-search-row { grid-template-columns: minmax(0, 1fr); }
+  .catalog-search-hint { display: none; }
+  .catalog-pills { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 3px; }
+  .catalog-pills .pill { white-space: nowrap; }
+  .catalog-food-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .catalog-page .food-card > a > img { height: 130px; }
+  .catalog-restaurant-grid { grid-template-columns: 1fr; }
+  .catalog-filter-row { grid-template-columns: repeat(2, 1fr); }
+  .catalog-filter-row label:last-of-type { grid-column: 1 / 2; }
+  .catalog-clear { justify-self: start; }
+}
