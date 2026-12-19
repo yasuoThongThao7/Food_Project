@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
 import {
@@ -10,7 +11,7 @@ import {
 import { queryKeys } from '../api/queryKeys';
 import type { AdminUser, Article, ArticleInput, Food, FoodCategory, FoodInput, Restaurant, RestaurantInput } from '../api/types';
 import {
-  ConfirmModal, DataState, FormField, PageHeading, SearchBox
+  ConfirmModal, DataState, FormField, SearchBox
 } from '../components/Shared';
 import { useCurrentUser } from '../components/helpers';
 
@@ -22,6 +23,9 @@ const tabLabels: Array<[AdminTab, string]> = [
   ['overview', 'Tổng quan'], ['users', 'Người dùng'], ['restaurants', 'Nhà hàng'],
   ['foods', 'Món ăn'], ['articles', 'Bài viết']
 ];
+const tabIcons: Record<AdminTab, string> = {
+  overview: '⌂', users: '◎', restaurants: '♨', foods: '◇', articles: '▤'
+};
 
 export default function AdminPage() {
   const [tab, setTab] = useState<AdminTab>('overview');
@@ -67,21 +71,65 @@ export default function AdminPage() {
     })
   };
   const activeError = tab === 'overview' ? stats.error : tab === 'users' ? users.error : tab === 'restaurants' ? restaurants.error : tab === 'foods' ? foods.error : articles.error;
-  return <div className="content-page admin-page"><PageHeading eyebrow="Không gian quản trị" title="Quản lý nội dung" description="Quản lý dữ liệu và hoạt động của Da Nang Food Guide." />
-    <div className="admin-tabs" role="tablist">{tabLabels.map(([id, label]) => <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? 'admin-tab active' : 'admin-tab'} onClick={() => { setTab(id); setPage(1); }}>{label}</button>)}</div>
-    <DataState loading={tab === 'overview' ? stats.isLoading : tab === 'users' ? users.isLoading : tab === 'restaurants' ? restaurants.isLoading : tab === 'foods' ? foods.isLoading : articles.isLoading} error={activeError} empty={false} retry={() => {
-      if (tab === 'overview') void stats.refetch();
-      if (tab === 'users') void users.refetch();
-      if (tab === 'restaurants') void restaurants.refetch();
-      if (tab === 'foods') void foods.refetch();
-      if (tab === 'articles') void articles.refetch();
-    }}>
-      {tab === 'overview' && <section className="stats-grid">{[
-        ['Người dùng', stats.data?.users, '👥'], ['Nhà hàng', stats.data?.restaurants, '🍜'],
-        ['Món ăn', stats.data?.foods, '🥢'], ['Đánh giá', stats.data?.reviews, '⭐'],
-        ['Tìm kiếm 7 ngày', stats.data?.searches7d, '🔎']
-      ].map(([label, count, icon]) => <div className="stat-card" key={String(label)}><span>{icon}</span><div><small>{label}</small><strong>{count ?? '—'}</strong></div></div>)}</section>}
-      {tab === 'users' && <section className="admin-section"><div className="admin-section-header"><h2>Người dùng</h2><SearchBox value={search} onChange={(value) => { setSearch(value); setPage(1); }} placeholder="Tìm tên hoặc email..." /></div><div className="table-scroll"><table><thead><tr><th>Người dùng</th><th>Vai trò</th><th>Trạng thái</th><th>Ngày tham gia</th><th>Thao tác</th></tr></thead><tbody>{users.data?.items.map((user) => {
+  const overviewUsers = stats.data?.users ?? 0;
+  const overviewRestaurants = stats.data?.restaurants ?? 0;
+  const overviewFoods = stats.data?.foods ?? 0;
+  const overviewReviews = stats.data?.reviews ?? 0;
+  const distributionTotal = overviewUsers + overviewRestaurants + overviewFoods + overviewReviews;
+  const pUsers = distributionTotal ? overviewUsers / distributionTotal * 100 : 0;
+  const pRestaurants = distributionTotal ? overviewRestaurants / distributionTotal * 100 : 0;
+  const pFoods = distributionTotal ? overviewFoods / distributionTotal * 100 : 0;
+  const distributionBackground = distributionTotal
+    ? `conic-gradient(#315c55 0 ${pUsers}%, #d97757 ${pUsers}% ${pUsers + pRestaurants}%, #d7ad56 ${pUsers + pRestaurants}% ${pUsers + pRestaurants + pFoods}%, #8093a4 ${pUsers + pRestaurants + pFoods}% 100%)`
+    : '#edf0ec';
+  const activeLabel = tabLabels.find(([id]) => id === tab)?.[1] ?? 'Tổng quan';
+  return <div className="admin-page">
+    <aside className="admin-sidebar">
+      <div className="admin-brand"><span>DN</span><div><strong>Da Nang</strong><small>Quản trị nội dung</small></div></div>
+      <nav className="admin-tabs" role="tablist" aria-label="Quản trị">
+        {tabLabels.map(([id, label]) => <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? 'admin-tab active' : 'admin-tab'} onClick={() => { setTab(id); setPage(1); }}><span className="admin-tab-icon">{tabIcons[id]}</span>{label}</button>)}
+      </nav>
+      <Link className="admin-back-link" to="/">← Quay lại màn hình người dùng</Link>
+      <div className="admin-sidebar-foot"><span className="admin-status-dot" />Hệ thống hoạt động</div>
+    </aside>
+    <main className="admin-main">
+      <header className="admin-topbar"><div><span>Không gian quản trị</span><h1>{activeLabel}</h1></div><div className="admin-account"><span>{currentUser.data?.name?.slice(0, 1).toUpperCase() ?? 'A'}</span><div><strong>{currentUser.data?.name ?? 'Quản trị viên'}</strong><small>Administrator</small></div></div></header>
+      <div className="admin-content">
+        <DataState loading={tab === 'overview' ? stats.isLoading : tab === 'users' ? users.isLoading : tab === 'restaurants' ? restaurants.isLoading : tab === 'foods' ? foods.isLoading : articles.isLoading} error={activeError} empty={false} retry={() => {
+          if (tab === 'overview') void stats.refetch();
+          if (tab === 'users') void users.refetch();
+          if (tab === 'restaurants') void restaurants.refetch();
+          if (tab === 'foods') void foods.refetch();
+          if (tab === 'articles') void articles.refetch();
+        }}>
+      {tab === 'overview' && <section className="admin-overview">
+        <div className="admin-welcome"><div><span className="admin-kicker">TỔNG QUAN HÔM NAY</span><h2>Chào mừng trở lại</h2><p>Dữ liệu vận hành mới nhất của Da Nang Food Guide.</p></div><span className="admin-live">● Dữ liệu trực tiếp</span></div>
+        <div className="stats-grid">
+          {[
+            ['Người dùng', overviewUsers, '◎', 'Tài khoản trong hệ thống'], ['Nhà hàng', overviewRestaurants, '♨', 'Địa điểm đang hoạt động'],
+            ['Món ăn', overviewFoods, '◇', 'Món trong thực đơn'], ['Đánh giá', overviewReviews, '★', 'Phản hồi cộng đồng'],
+            ['Tìm kiếm 7 ngày', stats.data?.searches7d ?? 0, '⌕', 'Hoạt động gần đây']
+          ].map(([label, count, icon, detail]) => <div className="stat-card" key={String(label)}><div className="stat-card-top"><span className="stat-icon">{icon}</span><small>{String(detail)}</small></div><div><small>{label}</small><strong>{String(count)}</strong></div></div>)}
+        </div>
+        <div className="admin-overview-grid">
+          <article className="admin-chart-card"><div className="admin-card-heading"><div><span>HỆ SINH THÁI</span><h3>Phân bố dữ liệu</h3></div><small>Tổng: {distributionTotal.toLocaleString('vi-VN')}</small></div><div className="admin-donut-layout"><div className="admin-donut" style={{ background: distributionBackground }}><div><strong>{distributionTotal}</strong><span>bản ghi</span></div></div><div className="admin-chart-legend">
+            {[
+              ['Người dùng', overviewUsers, '#315c55'], ['Nhà hàng', overviewRestaurants, '#d97757'],
+              ['Món ăn', overviewFoods, '#d7ad56'], ['Đánh giá', overviewReviews, '#8093a4']
+            ].map(([label, value, color]) => <div key={String(label)}><i style={{ background: String(color) }} /><span>{label}</span><strong>{String(value)}</strong></div>)}
+          </div></div></article>
+          <article className="admin-chart-card admin-bars-card"><div className="admin-card-heading"><div><span>CHỈ SỐ NỘI DUNG</span><h3>Mức độ quy mô</h3></div></div><div className="admin-bars">
+            {[
+              ['Người dùng', overviewUsers, '#315c55'], ['Nhà hàng', overviewRestaurants, '#d97757'], ['Món ăn', overviewFoods, '#d7ad56'], ['Đánh giá', overviewReviews, '#8093a4']
+            ].map(([label, value, color]) => {
+              const max = Math.max(overviewUsers, overviewRestaurants, overviewFoods, overviewReviews, 1);
+              return <div className="admin-bar-row" key={String(label)}><div><span>{label}</span><strong>{String(value)}</strong></div><div className="admin-bar-track"><i style={{ width: `${Number(value) / max * 100}%`, background: String(color) }} /></div></div>;
+            })}
+          </div></article>
+        </div>
+        <div className="admin-insight-row"><div><span>Nhà hàng</span><strong>{overviewRestaurants}</strong><small>địa điểm đang hoạt động</small></div><div><span>Tìm kiếm 7 ngày</span><strong>{stats.data?.searches7d ?? 0}</strong><small>lượt truy vấn gần nhất</small></div><div><span>Nội dung</span><strong>{overviewFoods + overviewRestaurants}</strong><small>món ăn & nhà hàng</small></div></div>
+      </section>}
+      {tab === 'users' && <section className="admin-section"><div className="admin-section-header"><div><span className="admin-section-kicker">TÀI KHOẢN</span><h2>Người dùng</h2></div><SearchBox value={search} onChange={(value) => { setSearch(value); setPage(1); }} placeholder="Tìm tên hoặc email..." /></div><div className="table-scroll"><table><thead><tr><th>Người dùng</th><th>Vai trò</th><th>Trạng thái</th><th>Ngày tham gia</th><th>Thao tác</th></tr></thead><tbody>{users.data?.items.map((user) => {
         const self = currentUser.data?.id === user.id;
         const disabled = !currentUser.data || self || user.role === 'ADMIN';
         return <tr key={user.id}><td><strong>{user.name}</strong><small>{user.email}</small></td><td>{user.role}</td><td><span className={user.isBanned ? 'status-pill banned' : 'status-pill'}>{user.isBanned ? 'Đã khóa' : 'Hoạt động'}</span>{user.isBanned && user.banReason && <small>{user.banReason}</small>}</td><td>{new Date(user.createdAt).toLocaleDateString('vi-VN')}</td><td><button className="table-action" disabled={disabled || mutations.ban.isPending} title={disabled ? 'Không thể khóa tài khoản này' : ''} onClick={() => { setBanReason(''); setBanTarget(user); }}>{user.isBanned ? 'Mở khóa' : 'Khóa tài khoản'}</button></td></tr>;
@@ -89,7 +137,9 @@ export default function AdminPage() {
       {tab === 'restaurants' && <AdminRecords title="Nhà hàng" items={restaurants.data?.items ?? []} type="restaurant" onEdit={(item) => setEditor({ type: 'restaurant', item })} onDelete={(item) => setDeleteTarget({ type: 'restaurant', item })} onCreate={() => setEditor({ type: 'restaurant' })} page={page} total={restaurants.data?.meta.total ?? 0} setPage={setPage} />}
       {tab === 'foods' && <AdminRecords title="Món ăn" items={foods.data?.items ?? []} type="food" onEdit={(item) => setEditor({ type: 'food', item })} onDelete={(item) => setDeleteTarget({ type: 'food', item })} onCreate={() => setEditor({ type: 'food' })} page={page} total={foods.data?.meta.total ?? 0} setPage={setPage} />}
       {tab === 'articles' && <AdminRecords title="Bài viết" items={articles.data?.items ?? []} type="article" onEdit={(item) => setEditor({ type: 'article', item })} onDelete={(item) => setDeleteTarget({ type: 'article', item })} onCreate={() => setEditor({ type: 'article' })} page={page} total={articles.data?.meta.total ?? 0} setPage={setPage} />}
-    </DataState>
+        </DataState>
+      </div>
+    </main>
     {editor && <EditorModal editor={editor} busy={mutations[editor.type].isPending} error={mutations[editor.type].error?.message ?? ''} onClose={() => setEditor(null)} onSubmit={(item) => {
       if (editor.type === 'restaurant') mutations.restaurant.mutate({ item: item as RestaurantInput, id: editor.item?.id });
       if (editor.type === 'food') mutations.food.mutate({ item: item as FoodInput, id: editor.item?.id });

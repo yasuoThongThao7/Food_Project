@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useState } from 'react';
-import { Route, Routes, useNavigate } from 'react-router-dom';
+import { Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { clearToken, getToken } from './api/http';
 import { getMe } from './api/endpoints';
@@ -28,6 +28,7 @@ function RouteLoading() {
 export default function App() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const location = useLocation();
   const [bannedReason, setBannedReason] = useState('');
   const { data: user, isLoading: userLoading } = useQuery<User>({
     queryKey: queryKeys.me,
@@ -54,24 +55,27 @@ export default function App() {
   };
 
   if (bannedReason) return <BannedPage reason={bannedReason} />;
+  const isAdminRoute = location.pathname.replace(/\/+$/, '') === '/admin';
+  const routes = <Suspense fallback={<RouteLoading />}>
+    <Routes>
+      <Route path="/" element={<Home />} />
+      <Route path="/search" element={<SearchPage />} />
+      <Route path="/foods" element={<FoodList />} />
+      <Route path="/foods/:id" element={<FoodDetail />} />
+      <Route path="/restaurants" element={<RestaurantList />} />
+      <Route path="/restaurants/:id" element={<RestaurantDetail />} />
+      <Route path="/articles" element={<ArticleList />} />
+      <Route path="/articles/:slug" element={<ArticleDetail />} />
+      <Route path="/login" element={<Login />} />
+      <Route path="/register" element={<Register />} />
+      <Route path="/favorites" element={<AuthGuard user={user ?? null} loading={userLoading}><Favorites /></AuthGuard>} />
+      <Route path="/itinerary" element={<AuthGuard user={user ?? null} loading={userLoading}><Itinerary /></AuthGuard>} />
+      <Route path="/admin" element={<AdminGuard user={user ?? null} loading={userLoading}><AdminPage /></AdminGuard>} />
+      <Route path="*" element={<NotFoundPage />} />
+    </Routes>
+  </Suspense>;
+  if (isAdminRoute) return routes;
   return <AppLayout user={user ?? null} onLogout={logout}>
-    <Suspense fallback={<RouteLoading />}>
-      <Routes>
-        <Route path="/" element={<Home />} />
-        <Route path="/search" element={<SearchPage />} />
-        <Route path="/foods" element={<FoodList />} />
-        <Route path="/foods/:id" element={<FoodDetail />} />
-        <Route path="/restaurants" element={<RestaurantList />} />
-        <Route path="/restaurants/:id" element={<RestaurantDetail />} />
-        <Route path="/articles" element={<ArticleList />} />
-        <Route path="/articles/:slug" element={<ArticleDetail />} />
-        <Route path="/login" element={<Login />} />
-        <Route path="/register" element={<Register />} />
-        <Route path="/favorites" element={<AuthGuard user={user ?? null} loading={userLoading}><Favorites /></AuthGuard>} />
-        <Route path="/itinerary" element={<AuthGuard user={user ?? null} loading={userLoading}><Itinerary /></AuthGuard>} />
-        <Route path="/admin" element={<AdminGuard user={user ?? null} loading={userLoading}><AdminPage /></AdminGuard>} />
-        <Route path="*" element={<NotFoundPage />} />
-      </Routes>
-    </Suspense>
+    {routes}
   </AppLayout>;
 }
