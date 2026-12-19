@@ -49,6 +49,25 @@ export interface Restaurant {
   isActive: boolean;
 }
 
+export interface OSMItineraryRestaurant extends Omit<
+  Restaurant,
+  'openTime' | 'closeTime' | 'priceLevel' | 'ratingAvg' | 'ratingCount'
+> {
+  source: 'OPENSTREETMAP';
+  osmType: 'node' | 'way' | 'relation';
+  osmId: number;
+  osmUrl: string;
+  openTime: string | null;
+  closeTime: string | null;
+  openingHours: string | null;
+  priceLevel: null;
+  ratingAvg: null;
+  ratingCount: 0;
+  imageAttribution: string | null;
+  imageSourceUrl: string | null;
+  googleImageSearchUrl: string;
+}
+
 export type MealSlot = 'breakfast' | 'lunch' | 'snack' | 'dinner';
 
 export interface Review {
@@ -78,15 +97,28 @@ export interface Article {
   publishedAt?: string | null;
 }
 
-export interface SearchMatch {
-  food: Food;
+export interface PredictionDish {
+  order: number;
+  class_id: number;
+  class_name: string;
   confidence: number;
-  restaurants: Restaurant[];
+  color: string;
+  source_model: string;
+  bbox: [number, number, number, number];
+  box_percent: { left: number; top: number; width: number; height: number };
 }
 
-export interface SearchResult {
-  foods: SearchMatch[];
-  unmatched: string[];
+export interface PredictionResult {
+  success: boolean;
+  require_retake: boolean;
+  message: string;
+  image_size: { width: number; height: number };
+  inference_time_ms: number;
+  cnn_triggered_boxes: number;
+  total_dishes: number;
+  dishes: PredictionDish[];
+  history_id?: number;
+  image_url?: string;
 }
 
 export interface SearchHistory {
@@ -97,7 +129,7 @@ export interface SearchHistory {
 
 export interface ItineraryStop {
   slot: 'breakfast' | 'lunch' | 'snack' | 'dinner';
-  restaurant: Restaurant;
+  restaurant: Restaurant | OSMItineraryRestaurant;
   food?: Food;
   reason: string;
 }
