@@ -26,14 +26,48 @@ function normalizeAiLabel(label: string): string {
 }
 
 export function HomePage() {
-  const foods = useQuery({ queryKey: queryKeys.foods({ page: 1 }), queryFn: () => getFoods({ page: 1, limit: 4 }) });
-  const restaurants = useQuery({ queryKey: queryKeys.restaurants({ sort: 'rating', page: 1 }), queryFn: () => getRestaurants({ sort: 'rating', page: 1, limit: 4 }) });
-  const articles = useQuery({ queryKey: queryKeys.articles(1), queryFn: () => getArticles({ page: 1, limit: 3 }) });
+  const foods = useQuery({ queryKey: queryKeys.foods({ page: 1 }), queryFn: () => getFoods({ page: 1, limit: 8 }) });
+  const restaurants = useQuery({ queryKey: queryKeys.restaurants({ sort: 'rating', page: 1 }), queryFn: () => getRestaurants({ sort: 'rating', page: 1, limit: 6 }) });
+  const articles = useQuery({ queryKey: queryKeys.articles(1), queryFn: () => getArticles({ page: 1, limit: 4 }) });
+  const heroSlides = [
+    { src: 'https://images.unsplash.com/photo-1555939594-58d7cb561ad1?auto=format&fit=crop&w=1100&q=85', alt: 'Bàn đồ ăn Việt Nam', caption: 'Thực đơn địa phương' },
+    { src: 'https://images.unsplash.com/photo-1504674900247-0877df9cc836?auto=format&fit=crop&w=1100&q=85', alt: 'Món ăn đa dạng', caption: 'Đủ món, đủ trải nghiệm' },
+    { src: 'https://images.unsplash.com/photo-1547592180-85f173990554?auto=format&fit=crop&w=1100&q=85', alt: 'Món ăn Việt', caption: 'Hương vị dễ nhớ' }
+  ];
+  const [heroSlide, setHeroSlide] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => setHeroSlide((current) => (current + 1) % heroSlides.length), 4500);
+    return () => window.clearInterval(timer);
+  }, [heroSlides.length]);
   return <div className="home-page">
-    <section className="hero"><div className="hero-copy"><span className="eyebrow">Ăn ngon như người Đà Nẵng</span><h1>Đi một vòng,<br /><em>thương một món.</em></h1><p>Tìm hương vị địa phương, quán ăn được yêu thích và hành trình ngon lành dành riêng cho bạn.</p><div className="hero-actions"><Link className="button primary" to="/search"><span>✦</span> Tìm món bằng ảnh</Link><Link className="button outline-light" to="/itinerary">Lộ trình hôm nay <span>→</span></Link></div><div className="hero-note"><span>✺</span> Gợi ý ngon lành, khám phá dễ dàng</div></div><div className="hero-visual"><img src="https://images.unsplash.com/photo-1555939594-58d7cb561ad1?auto=format&fit=crop&w=1100&q=85" alt="Mâm đồ ăn Việt Nam đầy màu sắc" /><div className="hero-sticker"><span>Đà Nẵng</span><strong>ngon mê ly!</strong></div><div className="hero-image-caption">Hương vị miền Trung · Đậm đà khó quên</div></div></section>
-    <section className="section"><SectionTitle eyebrow="Đặc sản địa phương" title="Món ngon nên thử" link="/foods" /><DataState loading={foods.isLoading} error={foods.error} empty={!foods.data?.items.length} retry={() => void foods.refetch()}><div className="food-grid">{foods.data?.items.map((food) => <FoodCard key={food.id} food={food} />)}</div></DataState></section>
-    <section className="section section-tint"><SectionTitle eyebrow="Được yêu thích" title="Quán ăn nổi bật" link="/restaurants?sort=rating" /><DataState loading={restaurants.isLoading} error={restaurants.error} empty={!restaurants.data?.items.length} retry={() => void restaurants.refetch()}><div className="restaurant-grid">{restaurants.data?.items.map((restaurant) => <RestaurantCard key={restaurant.id} restaurant={restaurant} />)}</div></DataState></section>
-    <section className="section"><SectionTitle eyebrow="Chuyện ăn uống" title="Góc Đà Nẵng" link="/articles" /><DataState loading={articles.isLoading} error={articles.error} empty={!articles.data?.items.length} retry={() => void articles.refetch()}><div className="article-grid">{articles.data?.items.map((article, index) => <Link className="article-card" to={`/articles/${article.slug}`} key={article.id}><img src={article.coverUrl || `https://images.unsplash.com/photo-${index % 2 ? '1504674900247-0877df9cc836' : '1555939594-58d7cb561ad1'}?auto=format&fit=crop&w=850&q=80`} alt={article.title} loading="lazy" /><div><span className="eyebrow">Cẩm nang Đà Nẵng</span><h3>{article.title}</h3><p>{article.summary}</p><span className="text-link">Đọc bài viết →</span></div></Link>)}</div></DataState></section>
+    <section className="hero home-hero">
+      <div className="hero-copy"><span className="eyebrow">CẨM NANG ẨM THỰC ĐÀ NẴNG</span><h1>Khám phá hương vị<br /><em>địa phương.</em></h1><p>Món ngon, quán đáng ghé và lộ trình ăn uống được chọn lọc — tất cả trong một hành trình dễ tìm.</p><div className="hero-actions"><Link className="button primary" to="/search"><span aria-hidden="true">⌕</span> Tìm món bằng ảnh</Link><Link className="button outline-light" to="/foods">Xem món ngon <span>→</span></Link></div></div>
+      <div className="hero-visual home-hero-gallery" aria-label="Hình ảnh ẩm thực nổi bật">
+        <div className="home-carousel">
+          {heroSlides.map((slide, index) => <img key={slide.src} className={index === heroSlide ? 'home-carousel-slide active' : 'home-carousel-slide'} src={slide.src} alt={slide.alt} />)}
+          <div className="home-carousel-caption">
+            <strong>{heroSlides[heroSlide].caption}</strong>
+            <div className="home-carousel-dots" aria-label="Chọn ảnh">
+              {heroSlides.map((slide, index) => <button key={slide.src} type="button" className={index === heroSlide ? 'active' : ''} aria-label={`Ảnh ${index + 1}`} aria-current={index === heroSlide ? 'true' : undefined} onClick={() => setHeroSlide(index)} />)}
+            </div>
+          </div>
+          <div className="home-carousel-controls">
+            <button className="home-carousel-prev" type="button" aria-label="Ảnh trước" onClick={() => setHeroSlide((heroSlide - 1 + heroSlides.length) % heroSlides.length)}>←</button>
+            <button className="home-carousel-next" type="button" aria-label="Ảnh tiếp theo" onClick={() => setHeroSlide((heroSlide + 1) % heroSlides.length)}>→</button>
+          </div>
+        </div>
+        <div className="home-hero-badge"><strong>Đà Nẵng</strong><span>Ăn quanh thành phố</span></div>
+      </div>
+    </section>
+    <nav className="home-discovery" aria-label="Khám phá nhanh">
+      <Link to="/foods"><span>01</span><strong>Đặc sản & món ngon</strong><small>Xem danh mục →</small></Link>
+      <Link to="/restaurants"><span>02</span><strong>Quán ăn nổi bật</strong><small>Tìm địa chỉ →</small></Link>
+      <Link to="/itinerary"><span>03</span><strong>Lập lộ trình</strong><small>Bắt đầu hành trình →</small></Link>
+    </nav>
+    <section className="section home-food-section"><SectionTitle eyebrow="ĐẶC SẢN ĐỊA PHƯƠNG" title="Món ngon nên thử" link="/foods" /><DataState loading={foods.isLoading} error={foods.error} empty={!foods.data?.items.length} retry={() => void foods.refetch()}><div className="food-grid home-food-grid">{foods.data?.items.map((food) => <FoodCard key={food.id} food={food} />)}</div></DataState></section>
+    <section className="section section-tint home-restaurants-section"><SectionTitle eyebrow="ĐƯỢC YÊU THÍCH" title="Quán ăn nổi bật" link="/restaurants?sort=rating" /><DataState loading={restaurants.isLoading} error={restaurants.error} empty={!restaurants.data?.items.length} retry={() => void restaurants.refetch()}><div className="restaurant-grid home-restaurant-grid">{restaurants.data?.items.map((restaurant) => <RestaurantCard key={restaurant.id} restaurant={restaurant} />)}</div></DataState></section>
+    <section className="home-itinerary-banner"><div><span className="eyebrow">ĂN THEO NGÀY CỦA BẠN</span><h2>Hai, ba điểm dừng — một ngày trọn vị.</h2><p>Chọn quán và món phù hợp để tạo lộ trình quanh Đà Nẵng.</p></div><Link className="button" to="/itinerary">Tạo lộ trình <span>→</span></Link></section>
+    <section className="section home-article-section"><SectionTitle eyebrow="CẨM NANG ĐÀ NẴNG" title="Đọc thêm trước khi đi" link="/articles" /><DataState loading={articles.isLoading} error={articles.error} empty={!articles.data?.items.length} retry={() => void articles.refetch()}><div className="article-grid home-article-grid">{articles.data?.items.map((article, index) => <Link className="article-card" to={`/articles/${article.slug}`} key={article.id}><img src={article.coverUrl || `https://images.unsplash.com/photo-${index % 2 ? '1504674900247-0877df9cc836' : '1555939594-58d7cb561ad1'}?auto=format&fit=crop&w=850&q=80`} alt={article.title} loading="lazy" /><div><span className="eyebrow">Gợi ý cho chuyến đi</span><h3>{article.title}</h3><p>{article.summary}</p><span className="text-link">Đọc bài viết →</span></div></Link>)}</div></DataState></section>
   </div>;
 }
 
