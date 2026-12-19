@@ -35,13 +35,55 @@ export function HomePage() {
     { src: 'https://images.unsplash.com/photo-1547592180-85f173990554?auto=format&fit=crop&w=1100&q=85', alt: 'Món ăn Việt', caption: 'Hương vị dễ nhớ' }
   ];
   const [heroSlide, setHeroSlide] = useState(0);
+  const [articleSlide, setArticleSlide] = useState(0);
+  const [articleOffset, setArticleOffset] = useState(0);
+  const [articlePaused, setArticlePaused] = useState(false);
+  const articleTrackRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const timer = window.setInterval(() => setHeroSlide((current) => (current + 1) % heroSlides.length), 4500);
     return () => window.clearInterval(timer);
   }, [heroSlides.length]);
+  useEffect(() => {
+    if (!articles.data?.items.length || articlePaused) return;
+    let frame = 0;
+    let previous = performance.now();
+    const speed = 18;
+    const animate = (now: number) => {
+      const elapsed = Math.min(32, now - previous);
+      previous = now;
+      const cards = articleTrackRef.current?.querySelectorAll<HTMLElement>('.article-card') ?? [];
+      const count = articles.data?.items.length ?? 0;
+      if (cards.length && count) {
+        const cardWidth = cards[0].getBoundingClientRect().width;
+        const styles = articleTrackRef.current ? window.getComputedStyle(articleTrackRef.current) : null;
+        const gap = styles ? parseFloat(styles.columnGap || styles.gap) || 0 : 18;
+        const loopWidth = (cardWidth + gap) * count;
+        setArticleOffset((offset) => {
+          const next = offset + speed * elapsed / 1000;
+          const normalized = next >= loopWidth ? next - loopWidth : next;
+          setArticleSlide(Math.floor(normalized / (cardWidth + gap)) % count);
+          return normalized;
+        });
+      }
+      frame = window.requestAnimationFrame(animate);
+    };
+    frame = window.requestAnimationFrame(animate);
+    return () => window.cancelAnimationFrame(frame);
+  }, [articles.data, articlePaused]);
   return <div className="home-page">
     <section className="hero home-hero">
-      <div className="hero-copy"><span className="eyebrow">CẨM NANG ẨM THỰC ĐÀ NẴNG</span><h1>Khám phá hương vị<br /><em>địa phương.</em></h1><p>Món ngon, quán đáng ghé và lộ trình ăn uống được chọn lọc — tất cả trong một hành trình dễ tìm.</p><div className="hero-actions"><Link className="button primary" to="/search"><span aria-hidden="true">⌕</span> Tìm món bằng ảnh</Link><Link className="button outline-light" to="/foods">Xem món ngon <span>→</span></Link></div></div>
+      <div className="home-cityscape" aria-hidden="true">
+        <span className="city-sun" />
+        <svg viewBox="0 0 720 220">
+          <path d="M0 196c88-20 154-28 232-16 83 13 137-12 212-20 87-9 172 24 276 2v58H0Z" />
+          <path d="M78 178v-65h28v65M106 113l12-21 12 21M118 92V76M180 178v-93h22v93M202 85l10-18 10 18M198 67V52M284 178v-54h38v54M303 124V88M295 88h16M350 178v-75h24v75M362 103V76M493 178v-112h20v112M503 66V43M481 66h44M561 178v-62h42v62M582 116V84M548 116h68M620 178v-35h26v35" fill="none" />
+          <circle cx="503" cy="43" r="5" />
+          <path d="M448 178c0-43 35-78 78-78s78 35 78 78M460 178c0-34 29-61 66-61s66 27 66 61M478 178c0-24 21-43 48-43s48 19 48 43" fill="none" />
+          <path d="M18 178c70-22 136-22 206 0 58 18 119 18 177-1 67-22 130-22 204 2" fill="none" />
+          <path d="M224 178c32-18 69-18 101 0M271 176c18-38 63-38 81 0M300 138c-4-16 1-29 13-39M313 99c12-9 24-7 32 5M345 104c13-8 25-5 34 7M379 111c11-5 21 0 27 8" fill="none" />
+        </svg>
+      </div>
+      <div className="hero-copy"><span className="eyebrow">CẨM NANG ẨM THỰC ĐÀ NẴNG</span><h1>Hai, ba điểm dừng —<br /><em>một ngày trọn vị.</em></h1><p>Chọn quán và món phù hợp để tạo lộ trình ngon quanh Đà Nẵng.</p><div className="hero-actions"><Link className="button primary" to="/itinerary">Tạo lộ trình <span>→</span></Link><Link className="button home-search-button" to="/search">Tìm món bằng ảnh</Link></div></div>
       <div className="hero-visual home-hero-gallery" aria-label="Hình ảnh ẩm thực nổi bật">
         <div className="home-carousel">
           {heroSlides.map((slide, index) => <img key={slide.src} className={index === heroSlide ? 'home-carousel-slide active' : 'home-carousel-slide'} src={slide.src} alt={slide.alt} />)}
@@ -56,18 +98,51 @@ export function HomePage() {
             <button className="home-carousel-next" type="button" aria-label="Ảnh tiếp theo" onClick={() => setHeroSlide((heroSlide + 1) % heroSlides.length)}>→</button>
           </div>
         </div>
-        <div className="home-hero-badge"><strong>Đà Nẵng</strong><span>Ăn quanh thành phố</span></div>
       </div>
     </section>
     <nav className="home-discovery" aria-label="Khám phá nhanh">
-      <Link to="/foods"><span>01</span><strong>Đặc sản & món ngon</strong><small>Xem danh mục →</small></Link>
-      <Link to="/restaurants"><span>02</span><strong>Quán ăn nổi bật</strong><small>Tìm địa chỉ →</small></Link>
-      <Link to="/itinerary"><span>03</span><strong>Lập lộ trình</strong><small>Bắt đầu hành trình →</small></Link>
+      <Link to="/foods"><span className="discovery-number">01</span><span className="discovery-icon" aria-hidden="true">♨</span><span className="discovery-copy"><strong>Đặc sản & món ngon</strong><small>Xem danh mục</small></span><span className="discovery-arrow" aria-hidden="true">→</span></Link>
+      <Link to="/restaurants"><span className="discovery-number">02</span><span className="discovery-icon" aria-hidden="true">⌂</span><span className="discovery-copy"><strong>Quán ăn nổi bật</strong><small>Tìm địa chỉ</small></span><span className="discovery-arrow" aria-hidden="true">→</span></Link>
+      <Link to="/itinerary"><span className="discovery-number">03</span><span className="discovery-icon" aria-hidden="true">⌁</span><span className="discovery-copy"><strong>Lập lộ trình</strong><small>Bắt đầu hành trình</small></span><span className="discovery-arrow" aria-hidden="true">→</span></Link>
     </nav>
     <section className="section home-food-section"><SectionTitle eyebrow="ĐẶC SẢN ĐỊA PHƯƠNG" title="Món ngon nên thử" link="/foods" /><DataState loading={foods.isLoading} error={foods.error} empty={!foods.data?.items.length} retry={() => void foods.refetch()}><div className="food-grid home-food-grid">{foods.data?.items.map((food) => <FoodCard key={food.id} food={food} />)}</div></DataState></section>
     <section className="section section-tint home-restaurants-section"><SectionTitle eyebrow="ĐƯỢC YÊU THÍCH" title="Quán ăn nổi bật" link="/restaurants?sort=rating" /><DataState loading={restaurants.isLoading} error={restaurants.error} empty={!restaurants.data?.items.length} retry={() => void restaurants.refetch()}><div className="restaurant-grid home-restaurant-grid">{restaurants.data?.items.map((restaurant) => <RestaurantCard key={restaurant.id} restaurant={restaurant} />)}</div></DataState></section>
-    <section className="home-itinerary-banner"><div><span className="eyebrow">ĂN THEO NGÀY CỦA BẠN</span><h2>Hai, ba điểm dừng — một ngày trọn vị.</h2><p>Chọn quán và món phù hợp để tạo lộ trình quanh Đà Nẵng.</p></div><Link className="button" to="/itinerary">Tạo lộ trình <span>→</span></Link></section>
-    <section className="section home-article-section"><SectionTitle eyebrow="CẨM NANG ĐÀ NẴNG" title="Đọc thêm trước khi đi" link="/articles" /><DataState loading={articles.isLoading} error={articles.error} empty={!articles.data?.items.length} retry={() => void articles.refetch()}><div className="article-grid home-article-grid">{articles.data?.items.map((article, index) => <Link className="article-card" to={`/articles/${article.slug}`} key={article.id}><img src={article.coverUrl || `https://images.unsplash.com/photo-${index % 2 ? '1504674900247-0877df9cc836' : '1555939594-58d7cb561ad1'}?auto=format&fit=crop&w=850&q=80`} alt={article.title} loading="lazy" /><div><span className="eyebrow">Gợi ý cho chuyến đi</span><h3>{article.title}</h3><p>{article.summary}</p><span className="text-link">Đọc bài viết →</span></div></Link>)}</div></DataState></section>
+    <section className="home-itinerary-banner">
+      <div className="itinerary-banner-scenery" aria-hidden="true" />
+      <div className="itinerary-banner-copy"><span className="eyebrow">ĂN THEO NGÀY CỦA BẠN</span><h2>Hai, ba điểm dừng — một ngày trọn vị.</h2><p>Chọn quán và món phù hợp để tạo lộ trình quanh Đà Nẵng.</p><Link className="button" to="/itinerary">Tạo lộ trình <span>→</span></Link></div>
+      <div className="itinerary-banner-visual" aria-hidden="true">
+        <svg className="itinerary-route" viewBox="0 0 560 300"><path d="M38 235c82-14 93-96 173-79 69 15 70-91 151-77 55 10 64 67 158 32" /><circle cx="38" cy="235" r="9" /><circle cx="211" cy="156" r="9" /><circle cx="362" cy="79" r="9" /><circle cx="520" cy="111" r="9" /></svg>
+        <div className="route-stop route-stop-one"><span>1</span></div>
+        <div className="route-stop route-stop-two"><span>2</span></div>
+        <div className="route-stop route-stop-three"><span>3</span></div>
+        <div className="banner-food banner-food-one"><img src="https://images.unsplash.com/photo-1569718212165-3a8278d5f624?auto=format&fit=crop&w=300&q=80" alt="" /><span>Mì Quảng</span></div>
+        <div className="banner-food banner-food-two"><img src="https://images.unsplash.com/photo-1559847844-5315695dadae?auto=format&fit=crop&w=300&q=80" alt="" /><span>Hải sản</span></div>
+        <div className="banner-food banner-food-three"><img src="https://images.unsplash.com/photo-1504674900247-0877df9cc836?auto=format&fit=crop&w=300&q=80" alt="" /><span>Bữa tối</span></div>
+      </div>
+    </section>
+    <section className="section home-article-section">
+      <SectionTitle eyebrow="CẨM NANG ĐÀ NẴNG" title="Đọc thêm trước khi đi" link="/articles" />
+      <DataState loading={articles.isLoading} error={articles.error} empty={!articles.data?.items.length} retry={() => void articles.refetch()}>
+        <div className="home-article-carousel" onMouseEnter={() => setArticlePaused(true)} onMouseLeave={() => setArticlePaused(false)}>
+          <div ref={articleTrackRef} className="home-article-track" style={{ transform: `translateX(-${articleOffset}px)` }}>
+            {[...(articles.data?.items ?? []), ...(articles.data?.items ?? [])].map((article, index) => {
+              const originalIndex = index % (articles.data?.items.length ?? 1);
+              return <Link className="article-card" to={`/articles/${article.slug}`} key={`${article.id}-${index}`}><img src={article.coverUrl || `https://images.unsplash.com/photo-${originalIndex % 2 ? '1504674900247-0877df9cc836' : '1555939594-58d7cb561ad1'}?auto=format&fit=crop&w=850&q=80`} alt={article.title} loading="lazy" /><div><span className="eyebrow">Gợi ý cho chuyến đi</span><h3>{article.title}</h3><p>{article.summary}</p><span className="text-link">Đọc bài viết →</span></div></Link>;
+            })}
+          </div>
+        </div>
+        <div className="home-article-dots" aria-label="Chọn cẩm nang">
+          {articles.data?.items.map((article, index) => <button key={article.id} type="button" className={index === articleSlide ? 'active' : ''} aria-label={`Cẩm nang ${index + 1}`} aria-current={index === articleSlide ? 'true' : undefined} onClick={() => {
+            const cards = articleTrackRef.current?.querySelectorAll<HTMLElement>('.article-card');
+            const styles = articleTrackRef.current ? window.getComputedStyle(articleTrackRef.current) : null;
+            const gap = styles ? parseFloat(styles.columnGap || styles.gap) || 0 : 18;
+            const cardWidth = cards?.[0]?.getBoundingClientRect().width ?? 0;
+            setArticleSlide(index);
+            setArticleOffset(index * (cardWidth + gap));
+          }} />)}
+        </div>
+      </DataState>
+    </section>
   </div>;
 }
 
@@ -149,12 +224,16 @@ export function SearchPage() {
     setImage(event.dataTransfer.files[0]);
   };
 
-  return <div className="content-page"><PageHeading eyebrow="Khám phá bằng AI" title="Món này tên gì nhỉ?" description="Tải ảnh món ăn lên, để chúng mình tìm đúng hương vị và quán ngon gần bạn." />
-    <div className="search-layout">
+  return <div className="content-page ai-search-page">
+    <section className="ai-search-hero">
+      <div className="ai-search-hero-copy"><span className="catalog-kicker">TÌM MÓN BẰNG HÌNH ẢNH</span><h1>Món này tên gì nhỉ?</h1><p>Tải ảnh món ăn lên để nhận diện hương vị và tìm quán phù hợp.</p></div>
+      <div className="ai-search-hero-art" aria-hidden="true"><span>⌕</span><i /><b /></div>
+    </section>
+    <div className="search-layout ai-search-layout">
       <div className="search-main">
-        <div className={`upload-box ${dragging ? 'dragging' : ''}`} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={onDrop}>
-          {preview ? <div className="upload-preview"><div className="prediction-image"><img src={preview} alt="Ảnh món ăn đã chọn" />{search.data?.dishes.map((dish) => <div key={dish.order} className="prediction-box" style={{ left: `${dish.box_percent.left}%`, top: `${dish.box_percent.top}%`, width: `${dish.box_percent.width}%`, height: `${dish.box_percent.height}%`, borderColor: dish.color }}><span style={{ backgroundColor: dish.color }}>{dish.class_name} · {dish.confidence}%</span></div>)}</div><button className="remove-image" onClick={() => { setPreview(''); setFile(null); search.reset(); }}>Đổi ảnh</button></div> : <><div className="upload-icon">📸</div><h2>Chọn ảnh món ăn</h2><p>Kéo thả ảnh vào đây hoặc chụp ảnh trực tiếp</p><div className="upload-buttons"><button className="button primary" onClick={() => inputRef.current?.click()}>Chọn ảnh từ thiết bị</button><button className="button" onClick={() => { if (inputRef.current) { inputRef.current.setAttribute('capture', 'environment'); inputRef.current.click(); } }}>Chụp ảnh</button></div><span className="upload-caption">JPG, PNG hoặc WebP · tối đa 10 MB</span></>}
-          <input ref={inputRef} className="sr-only" type="file" accept="image/*" capture="environment" aria-label="Chọn hoặc chụp ảnh món ăn" onChange={(event) => setImage(event.target.files?.[0])} />
+        <div className={`upload-box ai-upload-box ${dragging ? 'dragging' : ''}`} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={onDrop}>
+          {preview ? <div className="upload-preview"><div className="prediction-image"><img src={preview} alt="Ảnh món ăn đã chọn" />{search.data?.dishes.map((dish) => <div key={dish.order} className="prediction-box" style={{ left: `${dish.box_percent.left}%`, top: `${dish.box_percent.top}%`, width: `${dish.box_percent.width}%`, height: `${dish.box_percent.height}%`, borderColor: dish.color }}><span style={{ backgroundColor: dish.color }}>{dish.class_name} · {dish.confidence}%</span></div>)}</div><button className="remove-image" onClick={() => { setPreview(''); setFile(null); search.reset(); }}>Đổi ảnh</button></div> : <><div className="upload-icon">⌕</div><h2>Thả ảnh món ăn vào đây</h2><p>Hoặc tải ảnh rõ nét từ thiết bị của bạn</p><div className="upload-buttons"><button className="button primary" onClick={() => { if (inputRef.current) { inputRef.current.removeAttribute('capture'); inputRef.current.click(); } }}>Chọn ảnh</button><button className="button" onClick={() => { if (inputRef.current) { inputRef.current.setAttribute('capture', 'environment'); inputRef.current.click(); } }}>Chụp ảnh</button></div><span className="upload-caption">JPG, PNG hoặc WebP · tối đa 10 MB</span></>}
+          <input ref={inputRef} className="sr-only" type="file" accept="image/*" aria-label="Chọn hoặc chụp ảnh món ăn" onChange={(event) => setImage(event.target.files?.[0])} />
         </div>
         {fileError && <p className="form-error" role="alert">{fileError}</p>}
         {file && <button className="button primary search-submit" disabled={search.isPending} onClick={() => search.mutate(file)}>{search.isPending ? 'Đang nhận diện món ăn...' : 'Tìm món ăn ✦'}</button>}
@@ -199,11 +278,13 @@ export function FoodListPage() {
   const savedIds = new Set(favorites.data?.foods.map((food) => food.id) ?? []);
   const update = (key: string, value: string) => setParams((current) => { const next = new URLSearchParams(current); if (value) next.set(key, value); else next.delete(key); if (key !== 'page') next.delete('page'); return next; });
   return <div className="content-page catalog-page">
-    <header className="catalog-header"><div><span className="catalog-kicker">ẨM THỰC ĐÀ NẴNG</span><h1>Món ngon địa phương</h1><p>Tìm món theo tên hoặc lựa chọn theo hương vị bạn đang thèm.</p></div><div className="catalog-header-stat"><strong>{query.data?.meta.total ?? 0}</strong><span>món trong danh mục</span></div></header>
-    <section className="catalog-search-panel" aria-label="Tìm kiếm món ăn">
-      <div className="catalog-search-row"><SearchBox value={search} onChange={(value) => { setSearch(value); update('q', value); }} placeholder="Tìm món ăn, ví dụ: mì Quảng..." /><span className="catalog-search-hint">Nhấn để tìm</span></div>
-      <div className="category-pills catalog-pills"><button className={!category ? 'pill active' : 'pill'} onClick={() => update('category', '')}>Tất cả</button>{categories.map(([id, name]) => <button key={id} className={category === id ? 'pill active' : 'pill'} onClick={() => update('category', id)}>{name}</button>)}</div>
-    </section>
+    <div className="catalog-hero-shell">
+      <header className="catalog-header"><div><span className="catalog-kicker">ẨM THỰC ĐÀ NẴNG</span><h1>Món ngon địa phương</h1><p>Tìm món theo tên hoặc lựa chọn theo hương vị bạn đang thèm.</p></div><div className="catalog-header-stat"><strong>{query.data?.meta.total ?? 0}</strong><span>món trong danh mục</span></div></header>
+      <section className="catalog-search-panel" aria-label="Tìm kiếm món ăn">
+        <div className="catalog-search-row"><SearchBox value={search} onChange={(value) => { setSearch(value); update('q', value); }} placeholder="Tìm món ăn, ví dụ: mì Quảng..." /><span className="catalog-search-hint">Nhấn để tìm</span></div>
+        <div className="category-pills catalog-pills"><button className={!category ? 'pill active' : 'pill'} onClick={() => update('category', '')}>Tất cả</button>{categories.map(([id, name]) => <button key={id} className={category === id ? 'pill active' : 'pill'} onClick={() => update('category', id)}>{name}</button>)}</div>
+      </section>
+    </div>
     <div className="catalog-results-heading"><div><strong>{query.data?.meta.total ?? 0} món</strong><span>{category ? `Trong danh mục ${categoryLabel(category as Food['category'])}` : 'Tất cả đặc sản'}</span></div><button type="button" className="catalog-view-all" onClick={() => setParams({})}>Xóa bộ lọc</button></div>
     {favoriteMutation.error && <p className="form-error" role="alert">{favoriteMutation.error.message}</p>}<DataState loading={query.isLoading} error={query.error} empty={!query.data?.items.length} retry={() => void query.refetch()}><div className="food-grid catalog-food-grid">{query.data?.items.map((food) => <FoodCard key={food.id} food={food} favorite={savedIds.has(food.id)} onFavorite={(item) => { if (!localStorage.getItem('dnfg_token')) { navigate('/login'); return; } favoriteMutation.mutate({ food: item, favorite: savedIds.has(item.id) }); }} />)}</div></DataState><Pagination page={page} total={query.data?.meta.total ?? 0} limit={12} onChange={(next) => update('page', String(next))} />
   </div>;
@@ -246,11 +327,13 @@ export function RestaurantListPage() {
   });
   const saved = new Set(favorites.data?.restaurants.map((item) => item.id) ?? []);
   return <div className="content-page catalog-page">
-    <header className="catalog-header restaurant-catalog-header"><div><span className="catalog-kicker">ĂN GÌ HÔM NAY?</span><h1>Khám phá quán ăn</h1><p>Địa chỉ được chọn lọc, dễ tìm và phù hợp với ngân sách của bạn.</p></div><div className="catalog-header-stat"><strong>{query.data?.meta.total ?? 0}</strong><span>quán đang hiển thị</span></div></header>
-    <section className="catalog-search-panel restaurant-search-panel" aria-label="Tìm kiếm quán ăn">
-      <div className="catalog-search-row"><SearchBox value={search} onChange={(value) => { setSearch(value); update('q', value); }} placeholder="Tên quán, món ăn hoặc khu vực..." /></div>
-      <div className="catalog-filter-row"><label>Quận<select aria-label="Lọc theo quận" value={district} onChange={(event) => update('district', event.target.value)}><option value="">Tất cả quận</option>{['Hải Châu', 'Sơn Trà', 'Ngũ Hành Sơn', 'Thanh Khê', 'Liên Chiểu', 'Cẩm Lệ'].map((value) => <option key={value}>{value}</option>)}</select></label><label>Giá<select aria-label="Lọc theo mức giá" value={priceLevel ?? ''} onChange={(event) => update('priceLevel', event.target.value)}><option value="">Mọi mức giá</option><option value="1">Bình dân</option><option value="2">Vừa phải</option><option value="3">Cao cấp</option></select></label><label>Sắp xếp<select aria-label="Sắp xếp quán" value={sort} onChange={(event) => update('sort', event.target.value)}><option value="rating">Đánh giá cao</option><option value="new">Mới nhất</option></select></label><button type="button" className="catalog-clear" onClick={() => setParams({})}>Xóa bộ lọc</button></div>
-    </section>
+    <div className="catalog-hero-shell">
+      <header className="catalog-header restaurant-catalog-header"><div><span className="catalog-kicker">ĂN GÌ HÔM NAY?</span><h1>Khám phá quán ăn</h1><p>Địa chỉ được chọn lọc, dễ tìm và phù hợp với ngân sách của bạn.</p></div><div className="catalog-header-stat"><strong>{query.data?.meta.total ?? 0}</strong><span>quán đang hiển thị</span></div></header>
+      <section className="catalog-search-panel restaurant-search-panel" aria-label="Tìm kiếm quán ăn">
+        <div className="catalog-search-row"><SearchBox value={search} onChange={(value) => { setSearch(value); update('q', value); }} placeholder="Tên quán, món ăn hoặc khu vực..." /></div>
+        <div className="catalog-filter-row"><label>Quận<select aria-label="Lọc theo quận" value={district} onChange={(event) => update('district', event.target.value)}><option value="">Tất cả quận</option>{['Hải Châu', 'Sơn Trà', 'Ngũ Hành Sơn', 'Thanh Khê', 'Liên Chiểu', 'Cẩm Lệ'].map((value) => <option key={value}>{value}</option>)}</select></label><label>Giá<select aria-label="Lọc theo mức giá" value={priceLevel ?? ''} onChange={(event) => update('priceLevel', event.target.value)}><option value="">Mọi mức giá</option><option value="1">Bình dân</option><option value="2">Vừa phải</option><option value="3">Cao cấp</option></select></label><label>Sắp xếp<select aria-label="Sắp xếp quán" value={sort} onChange={(event) => update('sort', event.target.value)}><option value="rating">Đánh giá cao</option><option value="new">Mới nhất</option></select></label><button type="button" className="catalog-clear" onClick={() => setParams({})}>Xóa bộ lọc</button></div>
+      </section>
+    </div>
     <div className="catalog-results-heading"><div><strong>{query.data?.meta.total ?? 0} quán</strong><span>{district ? `Khu vực ${district}` : 'Toàn thành phố Đà Nẵng'}</span></div></div>
     {toggle.error && <p className="form-error" role="alert">{toggle.error.message}</p>}<DataState loading={query.isLoading} error={query.error} empty={!query.data?.items.length} retry={() => void query.refetch()}><div className="restaurant-grid catalog-restaurant-grid">{query.data?.items.map((restaurant) => <RestaurantCard key={restaurant.id} restaurant={restaurant} favorite={saved.has(restaurant.id)} onFavorite={(item) => { if (!localStorage.getItem('dnfg_token')) { navigate('/login'); return; } toggle.mutate({ restaurant: item, isFavorite: saved.has(item.id) }); }} />)}</div></DataState><Pagination page={page} total={query.data?.meta.total ?? 0} limit={12} onChange={(next) => update('page', String(next))} />
   </div>;
@@ -303,7 +386,21 @@ export function RestaurantDetailPage() {
 export function ArticleListPage() {
   const [page, setPage] = useState(1);
   const query = useQuery({ queryKey: queryKeys.articles(page), queryFn: () => getArticles({ page, limit: 9 }) });
-  return <div className="content-page"><PageHeading eyebrow="Cẩm nang địa phương" title="Chuyện ngon Đà Nẵng" description="Cùng khám phá những câu chuyện và bí kíp ăn ngon của thành phố biển." /><DataState loading={query.isLoading} error={query.error} empty={!query.data?.items.length} retry={() => void query.refetch()}><div className="article-grid">{query.data?.items.map((article) => <Link className="article-card" to={`/articles/${article.slug}`} key={article.id}><img src={article.coverUrl} alt={article.title} loading="lazy" /><div><span className="eyebrow">Cẩm nang Đà Nẵng</span><h3>{article.title}</h3><p>{article.summary}</p><span className="text-link">Đọc bài viết →</span></div></Link>)}</div></DataState><Pagination page={page} total={query.data?.meta.total ?? 0} limit={9} onChange={setPage} /></div>;
+  const first = query.data?.items[0];
+  const rest = query.data?.items.slice(1) ?? [];
+  return <div className="content-page magazine-page">
+    <header className="magazine-masthead"><div><span>DN · ẨM THỰC & DU LỊCH</span><strong>Đà Nẵng Journal</strong></div><small>Bản tin địa phương · số mới mỗi tuần</small></header>
+    <section className="magazine-heading"><span className="catalog-kicker">CẨM NANG ĐỊA PHƯƠNG</span><h1>Chuyện ngon Đà Nẵng</h1><p>Những câu chuyện, địa điểm và bí kíp ăn ngon của thành phố biển.</p></section>
+    <DataState loading={query.isLoading} error={query.error} empty={!query.data?.items.length} retry={() => void query.refetch()}>
+      {first && <section className="magazine-lead">
+        <Link className="magazine-lead-image" to={`/articles/${first.slug}`}><img src={first.coverUrl} alt={first.title} /></Link>
+        <div className="magazine-lead-copy"><span>BÀI NỔI BẬT</span><Link to={`/articles/${first.slug}`}><h2>{first.title}</h2></Link><p>{first.summary}</p><Link className="magazine-read-link" to={`/articles/${first.slug}`}>Đọc chuyên mục <b>→</b></Link></div>
+      </section>}
+      <div className="magazine-section-rule"><strong>TIN MỚI</strong><span /></div>
+      <div className="magazine-grid">{rest.map((article, index) => <Link className={`magazine-story ${index === 0 ? 'magazine-story-feature' : ''}`} to={`/articles/${article.slug}`} key={article.id}><img src={article.coverUrl} alt={article.title} loading="lazy" /><div><span>CẨM NANG ĐÀ NẴNG</span><h3>{article.title}</h3><p>{article.summary}</p><small>Đọc tiếp →</small></div></Link>)}</div>
+    </DataState>
+    <Pagination page={page} total={query.data?.meta.total ?? 0} limit={9} onChange={setPage} />
+  </div>;
 }
 
 export function ArticleDetailPage() {
@@ -311,7 +408,12 @@ export function ArticleDetailPage() {
   const query = useQuery({ queryKey: queryKeys.article(slug), queryFn: () => getArticle(slug), enabled: Boolean(slug) });
   if (!query.data) return <div className="content-page"><DataState loading={query.isLoading} error={query.error} empty={!query.isLoading && !query.error} retry={() => void query.refetch()}><></></DataState></div>;
   const article = query.data;
-  return <article className="article-detail"><Link to="/articles" className="back-link">← Cẩm nang</Link><span className="eyebrow">Chuyện ngon Đà Nẵng</span><h1>{article.title}</h1><p className="article-summary">{article.summary}</p>{article.coverUrl && <img className="article-cover" src={article.coverUrl} alt={article.title} />}<div className="markdown-body"><ReactMarkdown rehypePlugins={[rehypeSanitize]}>{article.content}</ReactMarkdown></div></article>;
+  return <article className="article-detail magazine-article">
+    <Link to="/articles" className="back-link magazine-back">← Cẩm nang</Link>
+    <header className="magazine-article-header"><span className="catalog-kicker">ẨM THỰC · ĐÀ NẴNG</span><h1>{article.title}</h1><p className="article-summary">{article.summary}</p><div className="magazine-byline"><span>Đà Nẵng Journal</span><i /><span>{article.publishedAt ? new Date(article.publishedAt).toLocaleDateString('vi-VN', { day: 'numeric', month: 'long', year: 'numeric' }) : 'Tin địa phương'}</span></div></header>
+    {article.coverUrl && <figure className="magazine-cover"><img className="article-cover" src={article.coverUrl} alt={article.title} /><figcaption>Hình ảnh minh họa cho câu chuyện · Đà Nẵng Journal</figcaption></figure>}
+    <div className="magazine-reading-layout"><aside className="magazine-share"><strong>CHIA SẺ</strong><button aria-label="Chia sẻ bài viết" onClick={() => void navigator.clipboard?.writeText(window.location.href)}>↗</button></aside><div className="markdown-body"><ReactMarkdown rehypePlugins={[rehypeSanitize]}>{article.content}</ReactMarkdown></div></div>
+  </article>;
 }
 
 function formatPrice(value: number): string {
