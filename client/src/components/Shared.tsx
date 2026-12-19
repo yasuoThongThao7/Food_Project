@@ -7,16 +7,54 @@ import { categoryLabel } from './helpers';
 
 export function Navbar({ user, onLogout }: { user: User | null; onLogout: () => void }) {
   const [open, setOpen] = useState(false);
+  const [hidden, setHidden] = useState(false);
+  useEffect(() => {
+    let previousY = window.scrollY;
+    let ticking = false;
+    const updateNavbar = () => {
+      const currentY = window.scrollY;
+      if (currentY < 24) setHidden(false);
+      else if (currentY > previousY + 5) setHidden(true);
+      else if (currentY < previousY - 5) setHidden(false);
+      previousY = currentY;
+      ticking = false;
+    };
+    const handleScroll = () => {
+      if (ticking) return;
+      ticking = true;
+      window.requestAnimationFrame(updateNavbar);
+    };
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => window.removeEventListener('scroll', handleScroll);
+  }, []);
   return (
-    <header className="topbar">
-      <Link to="/" className="brand" aria-label="Da Nang Food Guide trang chủ"><span className="brand-mark">🍜</span><span>Đà Nẵng<span className="brand-small">Food Guide</span></span></Link>
+    <header className={hidden ? 'topbar topbar-hidden' : 'topbar'}>
+      <Link to="/" className="brand" aria-label="Da Nang Food Guide trang chủ">
+        <span className="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 48 48"><path d="M8 25h32M11 25c1 9 6 13 13 13s12-4 13-13M15 18c0-4 3-7 7-7m4 0c4 0 7 3 7 7M13 18h22" /><path d="M18 12c2-3 5-4 7-1 2-3 5-2 7 1" /></svg>
+        </span>
+        <span>Đà Nẵng<span className="brand-small">Food Guide</span></span>
+      </Link>
       <button className="mobile-menu" aria-label="Mở menu" aria-expanded={open} onClick={() => setOpen(!open)}>☰</button>
       <nav className={open ? 'nav-links nav-open' : 'nav-links'}>
-        <NavLink to="/foods">Món ngon</NavLink><NavLink to="/restaurants">Quán ăn</NavLink><NavLink to="/articles">Cẩm nang</NavLink>
+        <NavLink to="/foods"><span className="nav-symbol" aria-hidden="true">♨</span>Món ngon</NavLink>
+        <NavLink to="/restaurants"><span className="nav-symbol" aria-hidden="true">⌂</span>Quán ăn</NavLink>
+        <NavLink to="/articles"><span className="nav-symbol" aria-hidden="true">▤</span>Cẩm nang</NavLink>
         {user && <NavLink to="/favorites">Đã lưu</NavLink>}
         {user?.role === 'ADMIN' && <NavLink to="/admin">Quản trị</NavLink>}
         {user ? <><Link to="/itinerary" className="nav-cta">Lộ trình của tôi</Link><button className="nav-logout" onClick={onLogout}>Đăng xuất</button></> : <Link to="/login" className="nav-cta">Đăng nhập</Link>}
       </nav>
+      <div className="nav-skyline" aria-hidden="true">
+        <svg viewBox="0 0 210 38">
+          <path className="nav-skyline-ground" d="M3 34h204" />
+          <path d="M13 34V20h16v14M18 20v-5h6v5M21 15V9M16 9h10M38 34V12h17v22M42 12V7h9v5M46 7V3M63 34V22h14v12M70 22v-8M67 14h7M88 34V17h19v17M96 17V8h4v9M91 8h13M118 34V24h13v10M124 24v-7M121 17h7M145 34V13h18v21M151 13V6h6v7M154 6V2M173 34V21h16v13M181 21v-9M177 12h8M198 34V25h9v9" />
+          <path className="nav-dragon-bridge" d="M102 34c18-10 34-10 52 0M111 34c9-16 25-16 34 0M128 18v16" />
+        </svg>
+        <span className="nav-dragon-mark">◆</span>
+      </div>
+      <span className="dragon-fly" aria-hidden="true">
+        <svg viewBox="0 0 96 34"><path d="M8 23c13-11 25-11 38-5 10 5 20 4 27-4-2 8-8 13-18 14 8 3 17 1 25-5-3 7-10 10-19 8 5 3 12 3 18-1-9 10-24 8-34 1C31 24 20 29 8 23Z" /><path d="M46 18c-5-7-11-10-18-9 5 5 8 10 9 16M73 14c6-6 13-7 19-4-5 3-9 6-11 11" /></svg>
+      </span>
     </header>
   );
 }

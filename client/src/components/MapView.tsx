@@ -42,7 +42,6 @@ export function MapView({ markers, polyline = false }: MapViewProps) {
   return (
     <div className="map-frame" aria-label="Bản đồ OpenStreetMap">
       <MapContainer
-        key={points.map(([lat, lng]) => `${lat},${lng}`).join('|') || 'empty'}
         center={points[0] ?? [16.0544, 108.2022]}
         zoom={points.length === 1 ? 15 : 12}
         scrollWheelZoom={false}
@@ -54,7 +53,7 @@ export function MapView({ markers, polyline = false }: MapViewProps) {
             <Popup><strong>{marker.order ? `${marker.order}. ` : ''}{marker.label}</strong>{marker.address && <div>{marker.address}</div>}</Popup>
           </Marker>
         ))}
-        {polyline && points.length > 1 && <Polyline positions={points} pathOptions={{ color: '#e65f32', weight: 3, dashArray: '8 8' }} />}
+        {polyline && points.length > 1 && <Polyline positions={points} pathOptions={{ color: '#16483d', weight: 3, dashArray: '8 8' }} />}
       </MapContainer>
     </div>
   );

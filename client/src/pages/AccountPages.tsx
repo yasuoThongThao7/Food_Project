@@ -103,6 +103,7 @@ export function ItineraryPage() {
   const [addressError, setAddressError] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<number | null>(null);
   const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
+  const [revealedStops, setRevealedStops] = useState(0);
   const history = useQuery({ queryKey: queryKeys.itineraries, queryFn: getItineraries });
   const favorites = useQuery({ queryKey: queryKeys.favorites, queryFn: getFavorites });
   const searchHistory = useQuery({ queryKey: queryKeys.history, queryFn: getSearchHistory });
@@ -153,10 +154,24 @@ export function ItineraryPage() {
   }, [generate.isPending]);
   const itinerary = generated?.id === activeId ? generated : selected.data;
   const sortedPlan = useMemo(() => itinerary?.plan.slice().sort((a, b) => slotOrder.indexOf(a.slot) - slotOrder.indexOf(b.slot)) ?? [], [itinerary]);
+  useEffect(() => {
+    if (!itinerary || !sortedPlan.length) {
+      setRevealedStops(0);
+      return;
+    }
+    setRevealedStops(0);
+    let revealed = 0;
+    const timer = window.setInterval(() => {
+      revealed += 1;
+      setRevealedStops(revealed);
+      if (revealed >= sortedPlan.length) window.clearInterval(timer);
+    }, 720);
+    return () => window.clearInterval(timer);
+  }, [itinerary, sortedPlan.length]);
   const markers = useMemo(() => sortedPlan.map((stop, index) => ({
     lat: stop.restaurant.lat, lng: stop.restaurant.lng, label: stop.restaurant.name,
     address: stop.restaurant.address, order: index + 1
-  })), [sortedPlan]);
+  })).slice(0, revealedStops), [sortedPlan, revealedStops]);
   const noPreferences = !favorites.data?.foods.length && !favorites.data?.restaurants.length && !searchHistory.data?.length;
   const create = (forceNew = false) => {
     const input: { forceNew?: boolean; nearbyAddress?: string } = {};
@@ -202,7 +217,7 @@ export function ItineraryPage() {
     {generate.isPending && <div className="generating-card"><div className="spinner" /><div><strong>Đang chuẩn bị hành trình ngon lành...</strong><p>Chúng mình đang tìm quán, cân đối thời gian và sắp xếp lộ trình. Có thể mất đến 2 phút khi AI phản hồi chậm.</p><div className="progress-track"><span style={{ width: `${Math.min(progress / 120 * 95, 95)}%` }} /></div></div></div>}
     {generate.error && <div className="inline-state error-state" role="alert"><p>{generate.error instanceof ApiError && generate.error.status === 429 ? 'Bạn tạo quá nhiều, thử lại sau nhé.' : generate.error.message}</p><button className="button small" onClick={() => create(Boolean(itinerary))}>Thử lại</button></div>}
     {generationNotice && <p className="inline-state" role="status">{generationNotice}</p>}
-    {itinerary && <><div className="itinerary-date"><span>{new Date(`${itinerary.date}T00:00:00`).toLocaleDateString('vi-VN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span></div><div className="itinerary-layout"><div className="timeline">{sortedPlan.map((stop, index) => <StopCard key={`${stop.slot}-${stop.restaurant.id}`} stop={stop} order={index + 1} fallback={itinerary.source === 'FALLBACK'} />)}</div>{markers.length > 0 && <div className="itinerary-map"><MapPanel markers={markers} polyline /><p>Hành trình các quán theo thứ tự ghé thăm</p></div>}</div></>}
+    {itinerary && <><div className="itinerary-date"><span>{new Date(`${itinerary.date}T00:00:00`).toLocaleDateString('vi-VN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span></div><div className="itinerary-layout"><div className={`timeline ${revealedStops > 0 ? 'is-revealing' : ''}`}><div className="timeline-route-progress" style={{ height: `${sortedPlan.length > 1 ? Math.max(0, revealedStops - 1) / (sortedPlan.length - 1) * 78 : 0}%` }} />{sortedPlan.map((stop, index) => <div key={`${stop.slot}-${stop.restaurant.id}`} className={index < revealedStops ? 'itinerary-stop-reveal reveal-stop' : 'itinerary-stop-reveal pending-stop'}><StopCard stop={stop} order={index + 1} fallback={itinerary.source === 'FALLBACK'} /></div>)}</div>{markers.length > 0 && <div className="itinerary-map"><MapPanel markers={markers} polyline /><p>Hành trình các quán theo thứ tự ghé thăm</p></div>}</div></>}
     <section className="previous-trips"><div className="section-title"><div><span className="eyebrow">Những chuyến đi trước</span><h2>Lộ trình đã tạo</h2></div>{history.data?.length ? <button className="button small danger" onClick={() => setConfirmDeleteAll(true)}>Xóa toàn bộ</button> : null}</div><DataState loading={history.isLoading} error={history.error} empty={!history.data?.length} retry={() => void history.refetch()}><div className="trip-list">{history.data?.map((trip) => <div key={trip.id} className="trip-item-row"><button className={activeId === trip.id ? 'trip-item active' : 'trip-item'} onClick={() => { setGenerated(null); setActiveId(trip.id); }}><span className="trip-emoji">🍜</span><span><strong>{new Date(`${trip.date}T00:00:00`).toLocaleDateString('vi-VN', { day: 'numeric', month: 'long' })}</strong><small>{trip.plan.length} điểm dừng · {trip.source === 'FALLBACK' ? 'Gợi ý theo đánh giá' : 'Gợi ý AI'}</small></span><span>→</span></button><button className="trip-delete" aria-label="Xóa lộ trình" onClick={() => setDeleteTarget(trip.id)}>×</button></div>)}</div></DataState></section>
     {deleteTarget !== null && <ConfirmModal title="Xóa lộ trình này?" danger confirmText="Xóa lộ trình" onCancel={() => { setDeleteTarget(null); removeOne.reset(); }} onConfirm={() => removeOne.mutate(deleteTarget)}><p>Lộ trình sẽ bị xóa khỏi lịch sử của bạn.</p>{removeOne.error && <p className="form-error">{removeOne.error.message}</p>}</ConfirmModal>}
     {confirmDeleteAll && <ConfirmModal title="Xóa toàn bộ lịch sử lộ trình?" danger confirmText="Xóa toàn bộ" onCancel={() => { setConfirmDeleteAll(false); removeAll.reset(); }} onConfirm={() => removeAll.mutate()}><p>Tất cả lộ trình đã lưu sẽ bị xóa. Thao tác này không thể hoàn tác.</p>{removeAll.error && <p className="form-error">{removeAll.error.message}</p>}</ConfirmModal>}
