@@ -175,18 +175,34 @@ export function ItineraryPage() {
     setGenerationNotice('');
     generate.mutate(input);
   };
-  return <div className="content-page"><PageHeading eyebrow="Lịch trình ẩm thực" title="Một ngày ăn ngon ở Đà Nẵng" description="Lộ trình riêng với những món ngon và quán ăn địa phương." action={<button className="button primary" onClick={() => create(Boolean(itinerary))} disabled={generate.isPending}>{generate.isPending ? 'Đang tạo...' : itinerary ? '↻ Tạo lại' : '✦ Tạo lộ trình hôm nay'}</button>} />
-    {noPreferences && <div className="hint-banner"><span>💡</span><p>Thêm món yêu thích, đánh giá quán hoặc tìm món bằng ảnh để gợi ý ngày càng hợp gu hơn nhé.</p></div>}
-    <section className="nearby-preference">
+  return <div className="content-page itinerary-page"><PageHeading eyebrow="Lịch trình ẩm thực" title="Một ngày ăn ngon ở Đà Nẵng" description="Lộ trình riêng với những món ngon và quán ăn địa phương." action={itinerary ? <button className="button primary" onClick={() => create(true)} disabled={generate.isPending}>{generate.isPending ? 'Đang tạo...' : '↻ Tạo hành trình mới'}</button> : null} />
+    {!itinerary && !generate.isPending && <section className="itinerary-builder">
+      <div className="itinerary-builder-visual">
+        <div className="builder-route" aria-hidden="true"><span>1</span><i /><span>2</span><i /><span>3</span></div>
+        <span className="builder-kicker">Hành trình trong ngày</span>
+        <h2>Một ngày,<br /><em>đủ vị Đà Nẵng.</em></h2>
+        <p>Chúng tôi ghép món ngon, quán phù hợp và khoảng cách di chuyển thành một lộ trình vừa vặn cho bạn.</p>
+        {noPreferences && <div className="builder-tip"><span>💡</span><p>Thêm món yêu thích hoặc đánh giá quán để gợi ý hợp gu hơn.</p></div>}
+      </div>
+      <div className="itinerary-builder-controls">
+        <span className="builder-step">Bắt đầu hành trình của bạn</span>
+        <h3>Tùy chỉnh điểm xuất phát</h3>
+        <p className="builder-controls-desc">Bạn có thể để hệ thống tự chọn quán hoặc ưu tiên khu vực gần địa chỉ của mình.</p>
+        <label className="nearby-toggle builder-nearby-toggle"><input type="checkbox" checked={prioritizeNearby} onChange={(event) => { setPrioritizeNearby(event.target.checked); setAddressError(''); }} /><span><strong>Ưu tiên quán gần địa chỉ của tôi</strong><small>Tìm quán gần hơn theo tọa độ OpenStreetMap.</small></span></label>
+        {prioritizeNearby && <div className="nearby-address builder-address"><FormField label="Địa chỉ gần bạn"><input value={nearbyAddress} maxLength={240} autoComplete="street-address" onChange={(event) => setNearbyAddress(event.target.value)} placeholder="Ví dụ: 12 Lê Duẩn, Đà Nẵng" /></FormField><p>Địa chỉ chỉ dùng để tìm tọa độ, không lưu vào lịch sử và không gửi cho AI.</p></div>}
+        {addressError && <p className="form-error" role="alert">{addressError}</p>}
+        <button className="button primary builder-submit" onClick={() => create()} disabled={generate.isPending}><span>✦</span> Tạo lộ trình hôm nay</button>
+      </div>
+    </section>}
+    {itinerary && <section className="nearby-preference itinerary-preference">
       <label className="nearby-toggle"><input type="checkbox" checked={prioritizeNearby} onChange={(event) => { setPrioritizeNearby(event.target.checked); setAddressError(''); }} /><span><strong>Ưu tiên quán gần địa chỉ của tôi</strong><small>Chỉ sử dụng khi bạn bật tùy chọn này.</small></span></label>
       {prioritizeNearby && <div className="nearby-address"><FormField label="Địa chỉ gần bạn"><input value={nearbyAddress} maxLength={240} autoComplete="street-address" onChange={(event) => setNearbyAddress(event.target.value)} placeholder="Ví dụ: 12 Lê Duẩn, Đà Nẵng" /></FormField><p>Địa chỉ chỉ được dùng để tìm tọa độ qua OpenStreetMap, không lưu vào lịch sử và không gửi cho AI.</p></div>}
       {addressError && <p className="form-error" role="alert">{addressError}</p>}
-    </section>
+    </section>}
     {generate.isPending && <div className="generating-card"><div className="spinner" /><div><strong>Đang chuẩn bị hành trình ngon lành...</strong><p>Chúng mình đang tìm quán, cân đối thời gian và sắp xếp lộ trình. Có thể mất đến 2 phút khi AI phản hồi chậm.</p><div className="progress-track"><span style={{ width: `${Math.min(progress / 120 * 95, 95)}%` }} /></div></div></div>}
     {generate.error && <div className="inline-state error-state" role="alert"><p>{generate.error instanceof ApiError && generate.error.status === 429 ? 'Bạn tạo quá nhiều, thử lại sau nhé.' : generate.error.message}</p><button className="button small" onClick={() => create(Boolean(itinerary))}>Thử lại</button></div>}
     {generationNotice && <p className="inline-state" role="status">{generationNotice}</p>}
     {itinerary && <><div className="itinerary-date"><span>{new Date(`${itinerary.date}T00:00:00`).toLocaleDateString('vi-VN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span></div><div className="itinerary-layout"><div className="timeline">{sortedPlan.map((stop, index) => <StopCard key={`${stop.slot}-${stop.restaurant.id}`} stop={stop} order={index + 1} fallback={itinerary.source === 'FALLBACK'} />)}</div>{markers.length > 0 && <div className="itinerary-map"><MapPanel markers={markers} polyline /><p>Hành trình các quán theo thứ tự ghé thăm</p></div>}</div></>}
-    {!itinerary && !generate.isPending && !generate.error && <div className="itinerary-intro"><div className="itinerary-illustration">🗺️</div><h2>Sẵn sàng cho một ngày thật ngon?</h2><p>Để chúng mình chọn món ngon, quán thú vị và nối thành một hành trình vừa vặn.</p><button className="button primary" onClick={() => create()}>Tạo lộ trình hôm nay ✦</button></div>}
     <section className="previous-trips"><div className="section-title"><div><span className="eyebrow">Những chuyến đi trước</span><h2>Lộ trình đã tạo</h2></div>{history.data?.length ? <button className="button small danger" onClick={() => setConfirmDeleteAll(true)}>Xóa toàn bộ</button> : null}</div><DataState loading={history.isLoading} error={history.error} empty={!history.data?.length} retry={() => void history.refetch()}><div className="trip-list">{history.data?.map((trip) => <div key={trip.id} className="trip-item-row"><button className={activeId === trip.id ? 'trip-item active' : 'trip-item'} onClick={() => { setGenerated(null); setActiveId(trip.id); }}><span className="trip-emoji">🍜</span><span><strong>{new Date(`${trip.date}T00:00:00`).toLocaleDateString('vi-VN', { day: 'numeric', month: 'long' })}</strong><small>{trip.plan.length} điểm dừng · {trip.source === 'FALLBACK' ? 'Gợi ý theo đánh giá' : 'Gợi ý AI'}</small></span><span>→</span></button><button className="trip-delete" aria-label="Xóa lộ trình" onClick={() => setDeleteTarget(trip.id)}>×</button></div>)}</div></DataState></section>
     {deleteTarget !== null && <ConfirmModal title="Xóa lộ trình này?" danger confirmText="Xóa lộ trình" onCancel={() => { setDeleteTarget(null); removeOne.reset(); }} onConfirm={() => removeOne.mutate(deleteTarget)}><p>Lộ trình sẽ bị xóa khỏi lịch sử của bạn.</p>{removeOne.error && <p className="form-error">{removeOne.error.message}</p>}</ConfirmModal>}
     {confirmDeleteAll && <ConfirmModal title="Xóa toàn bộ lịch sử lộ trình?" danger confirmText="Xóa toàn bộ" onCancel={() => { setConfirmDeleteAll(false); removeAll.reset(); }} onConfirm={() => removeAll.mutate()}><p>Tất cả lộ trình đã lưu sẽ bị xóa. Thao tác này không thể hoàn tác.</p>{removeAll.error && <p className="form-error">{removeAll.error.message}</p>}</ConfirmModal>}
