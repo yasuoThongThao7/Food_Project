@@ -205,7 +205,7 @@ export function SearchPage() {
   const [imgOrientation, setImgOrientation] = useState<'landscape' | 'portrait' | 'square'>('square');
   const [fileError, setFileError] = useState('');
   const [pasteNotice, setPasteNotice] = useState('');
-  const [selected, setSelected] = useState<number | 'all'>('all');
+  const [selectedClassKey, setSelectedClassKey] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [devOpen, setDevOpen] = useState(false);
   const [selectedYolo, setSelectedYolo] = useState('');
@@ -241,7 +241,7 @@ export function SearchPage() {
         cnnModel: selectedCnn || undefined
       }),
     onSuccess: () => {
-      setSelected('all');
+      setSelectedClassKey(null);
       void queryClient.invalidateQueries({ queryKey: queryKeys.history });
     }
   });
@@ -259,16 +259,65 @@ export function SearchPage() {
   const matchedDishPairs = useMemo(() => {
     const dishes = search.data?.dishes ?? [];
     const items = foodCatalog.data?.items ?? [];
-    return dishes.map((dish, idx) => ({
-      instanceId: dish.id ?? idx,
-      dish,
-      food: items.find((item) => normalizeAiLabel(item.aiLabel) === normalizeAiLabel(dish.class_name)) ?? null
-    }));
+    return dishes.map((dish, idx) => {
+      const classKey = normalizeAiLabel(dish.class_name);
+      const food = items.find((item) => normalizeAiLabel(item.aiLabel) === classKey) ?? null;
+      return {
+        instanceId: dish.id ?? idx,
+        classKey,
+        displayName: food?.name ?? dish.class_name.replaceAll('_', ' '),
+        dish,
+        food
+      };
+    });
   }, [search.data, foodCatalog.data]);
 
+  const groupedDishes = useMemo(() => {
+    const groups = new Map<string, {
+      classKey: string;
+      className: string;
+      displayName: string;
+      color: string;
+      food: Food | null;
+      count: number;
+      confidences: number[];
+      sourceModels: string[];
+      items: typeof matchedDishPairs;
+    }>();
+
+    for (const pair of matchedDishPairs) {
+      const existing = groups.get(pair.classKey);
+      if (existing) {
+        existing.count += 1;
+        existing.confidences.push(pair.dish.confidence);
+        if (!existing.sourceModels.includes(pair.dish.source_model)) {
+          existing.sourceModels.push(pair.dish.source_model);
+        }
+        existing.items.push(pair);
+      } else {
+        groups.set(pair.classKey, {
+          classKey: pair.classKey,
+          className: pair.dish.class_name,
+          displayName: pair.displayName,
+          color: pair.dish.color,
+          food: pair.food,
+          count: 1,
+          confidences: [pair.dish.confidence],
+          sourceModels: [pair.dish.source_model],
+          items: [pair]
+        });
+      }
+    }
+
+    return Array.from(groups.values()).map((group) => ({
+      ...group,
+      confidences: [...group.confidences].sort((a, b) => b - a)
+    }));
+  }, [matchedDishPairs]);
+
   const matchedFoodIds = useMemo(
-    () => Array.from(new Set(matchedDishPairs.map((pair) => pair.food?.id).filter((id): id is number => Boolean(id)))),
-    [matchedDishPairs]
+    () => Array.from(new Set(groupedDishes.map((group) => group.food?.id).filter((id): id is number => Boolean(id)))),
+    [groupedDishes]
   );
 
   const foodDetailQueries = useQueries({
@@ -291,25 +340,25 @@ export function SearchPage() {
   const detailsLoading = foodDetailQueries.some((q) => q.isLoading);
   const detailsError = foodDetailQueries.find((q) => q.error)?.error ?? null;
 
-  const activePair = selected === 'all'
+  const activeGroup = selectedClassKey === null
     ? null
-    : matchedDishPairs.find((pair) => pair.instanceId === selected) ?? null;
+    : groupedDishes.find((group) => group.classKey === selectedClassKey) ?? null;
 
   const displayedRestaurants = useMemo(() => {
-    if (activePair) {
-      if (!activePair.food) return [];
-      return foodDetailById.get(activePair.food.id)?.restaurants ?? [];
+    if (activeGroup) {
+      if (!activeGroup.food) return [];
+      return foodDetailById.get(activeGroup.food.id)?.restaurants ?? [];
     }
     const seen = new Map<number, Restaurant>();
-    for (const pair of matchedDishPairs) {
-      if (!pair.food) continue;
-      const detail = foodDetailById.get(pair.food.id);
+    for (const group of groupedDishes) {
+      if (!group.food) continue;
+      const detail = foodDetailById.get(group.food.id);
       for (const restaurant of detail?.restaurants ?? []) {
         if (!seen.has(restaurant.id)) seen.set(restaurant.id, restaurant);
       }
     }
     return Array.from(seen.values());
-  }, [activePair, matchedDishPairs, foodDetailById]);
+  }, [activeGroup, groupedDishes, foodDetailById]);
 
   const savedIds = new Set(favorites.data?.restaurants.map((restaurant) => restaurant.id) ?? []);
   const favoriteMutation = useMutation({
@@ -329,7 +378,7 @@ export function SearchPage() {
     setFile(image);
     setPreview(URL.createObjectURL(image));
     setImgOrientation('square');
-    setSelected('all');
+    setSelectedClassKey(null);
     search.reset();
     if (fromPaste) {
       setPasteNotice('📋 Đã dán ảnh từ Clipboard!');
@@ -365,8 +414,10 @@ export function SearchPage() {
   const activeYoloOption = aiModels.data?.yolo_models.find((m) => m.id === selectedYolo);
   const activeCnnOption = aiModels.data?.cnn_models.find((m) => m.id === selectedCnn);
   const currentLatencyMs = search.data?.inference_ms ?? search.data?.inference_time_ms;
-  const toggleDishSelection = (instanceId: number) => {
-    setSelected((curr) => (curr === instanceId && (search.data?.dishes.length ?? 0) > 1 ? 'all' : instanceId));
+  const totalDetections = search.data?.dishes.length ?? 0;
+  const uniqueDishCount = groupedDishes.length;
+  const toggleClassSelection = (classKey: string) => {
+    setSelectedClassKey((curr) => (curr === classKey ? null : classKey));
   };
 
   return <div className="content-page ai-search-page">
@@ -458,17 +509,16 @@ export function SearchPage() {
                         else setImgOrientation('square');
                       }}
                     />
-                    {matchedDishPairs.map(({ instanceId, dish, food }) => {
-                      const isFocused = selected === 'all' || selected === instanceId;
-                      const isActive = selected === instanceId;
+                    {matchedDishPairs.map(({ instanceId, classKey, displayName, dish }) => {
+                      const isFocused = selectedClassKey === null || selectedClassKey === classKey;
+                      const isActive = selectedClassKey === classKey;
                       const labelRight = dish.box_percent.left + dish.box_percent.width > 75 || dish.box_percent.left > 60;
-                      const displayName = food?.name ?? dish.class_name.replaceAll('_', ' ');
                       return (
                         <div
                           key={instanceId}
                           role="button"
                           tabIndex={0}
-                          aria-label={`Chọn món #${dish.order} ${displayName} (${dish.confidence}%)`}
+                          aria-label={`Chọn món ${displayName} (${dish.confidence}%)`}
                           aria-pressed={isActive}
                           className={`prediction-box ${isActive ? 'prediction-box--active' : ''} ${!isFocused ? 'prediction-box--dimmed' : ''}`}
                           style={{
@@ -481,12 +531,12 @@ export function SearchPage() {
                           }}
                           onClick={(event) => {
                             event.stopPropagation();
-                            toggleDishSelection(instanceId);
+                            toggleClassSelection(classKey);
                           }}
                           onKeyDown={(event) => {
                             if (event.key === 'Enter' || event.key === ' ') {
                               event.preventDefault();
-                              toggleDishSelection(instanceId);
+                              toggleClassSelection(classKey);
                             }
                           }}
                         >
@@ -494,7 +544,7 @@ export function SearchPage() {
                             className={`prediction-label ${labelRight ? 'prediction-label--right' : ''}`}
                             style={{ backgroundColor: dish.color }}
                           >
-                            #{dish.order} {displayName} · {dish.confidence}%
+                            {displayName} · {dish.confidence.toFixed(2)}%
                           </span>
                         </div>
                       );
@@ -550,7 +600,7 @@ export function SearchPage() {
                   type="button"
                   className="button search-change-btn"
                   disabled={search.isPending}
-                  onClick={() => { setPreview(''); setFile(null); setSelected('all'); search.reset(); }}
+                  onClick={() => { setPreview(''); setFile(null); setSelectedClassKey(null); search.reset(); }}
                 >
                   ✕ Đổi ảnh
                 </button>
@@ -578,8 +628,14 @@ export function SearchPage() {
             <>
               <div className="result-heading result-heading--panel">
                 <div>
-                  <span className="eyebrow">KẾT QUẢ NHẬN DIỆN ({search.data.total_dishes} MÓN)</span>
-                  <h2>{search.data.message}</h2>
+                  <span className="eyebrow">
+                    KẾT QUẢ NHẬN DIỆN ({uniqueDishCount} MÓN{totalDetections > uniqueDishCount ? ` · ${totalDetections} PHẦN` : ''})
+                  </span>
+                  <h2>
+                    {search.data.success && !search.data.require_retake
+                      ? `Nhận diện thành công ${uniqueDishCount} món ăn.`
+                      : search.data.message}
+                  </h2>
                 </div>
                 {search.data.models_used && (
                   <span className="result-meta-pill">
@@ -597,44 +653,50 @@ export function SearchPage() {
               ) : (
                 <>
                   <p className="results-interaction-hint">
-                    💡 Bấm trực tiếp vào từng thẻ món bên dưới hoặc khung màu trên ảnh để lọc quán ăn tương ứng.
+                    💡 Bấm trực tiếp vào từng thẻ món bên dưới hoặc bất kỳ khung màu nào trên ảnh để lọc quán ăn tương ứng.
                   </p>
                   <div className="detected-cards-grid">
-                    {search.data.dishes.length > 1 && (
+                    {uniqueDishCount > 1 && (
                       <button
                         type="button"
-                        className={selected === 'all' ? 'detected-dish-card detected-dish-card--all active' : 'detected-dish-card detected-dish-card--all'}
-                        onClick={() => setSelected('all')}
+                        className={selectedClassKey === null ? 'detected-dish-card detected-dish-card--all active' : 'detected-dish-card detected-dish-card--all'}
+                        onClick={() => setSelectedClassKey(null)}
                       >
                         <span className="detected-dish-dot" style={{ backgroundColor: '#16483d' }}>★</span>
                         <span className="detected-dish-body">
-                          <strong>Tất cả món ({search.data.dishes.length})</strong>
+                          <strong>Tất cả món ({uniqueDishCount})</strong>
                           <small>Xem tổng hợp mọi quán phù hợp</small>
                         </span>
                       </button>
                     )}
-                    {matchedDishPairs.map(({ instanceId, dish, food }) => {
-                      const isSelected = selected === instanceId;
+                    {groupedDishes.map((group) => {
+                      const isSelected = selectedClassKey === group.classKey;
+                      const confText = group.confidences.map((c) => `${c.toFixed(2)}%`).join(', ');
                       return (
                         <button
                           type="button"
-                          key={instanceId}
+                          key={group.classKey}
                           className={isSelected ? 'detected-dish-card active' : 'detected-dish-card'}
-                          style={{ borderColor: isSelected ? dish.color : undefined }}
-                          onClick={() => toggleDishSelection(instanceId)}
+                          style={{ borderColor: isSelected ? group.color : undefined }}
+                          onClick={() => toggleClassSelection(group.classKey)}
                         >
-                          <span className="detected-dish-dot" style={{ backgroundColor: dish.color }}>
-                            #{dish.order}
+                          <span
+                            className="detected-dish-dot"
+                            style={{ backgroundColor: group.color }}
+                            title={`Phát hiện ${group.count} phần`}
+                          >
+                            {group.count}
                           </span>
                           <span className="detected-dish-body">
-                            <strong>{food?.name ?? dish.class_name.replaceAll('_', ' ')}</strong>
-                            <small>{dish.confidence}% · {dish.source_model}</small>
+                            <strong>{group.displayName}</strong>
+                            <small className="detected-dish-conf">{confText}</small>
+                            <span className="detected-dish-source">{group.sourceModels[0]}</span>
                           </span>
                         </button>
                       );
                     })}
                   </div>
-                  {foodCatalog.data && matchedDishPairs.some((pair) => !pair.food) && (
+                  {foodCatalog.data && groupedDishes.some((group) => !group.food) && (
                     <p className="unmatched-note">Một số món AI nhận diện chưa có trong danh mục quán ăn của hệ thống.</p>
                   )}
                 </>
@@ -670,13 +732,13 @@ export function SearchPage() {
           <div>
             <span className="eyebrow">GỢI Ý QUÁN ĂN TẠI ĐÀ NẴNG</span>
             <h2>
-              {activePair
-                ? `Quán bán ${activePair.food?.name ?? activePair.dish.class_name.replaceAll('_', ' ')}`
-                : `Quán ngon cho ${search.data.dishes.length} món đã nhận diện`}
+              {activeGroup
+                ? `Quán bán ${activeGroup.displayName}`
+                : `Quán ngon cho ${uniqueDishCount} món đã nhận diện`}
             </h2>
           </div>
-          {activePair?.food && (
-            <Link className="text-link" to={`/restaurants?foodId=${activePair.food.id}`}>Xem tất cả quán →</Link>
+          {activeGroup?.food && (
+            <Link className="text-link" to={`/restaurants?foodId=${activeGroup.food.id}`}>Xem tất cả quán →</Link>
           )}
         </div>
 
@@ -702,7 +764,7 @@ export function SearchPage() {
           </div>
         ) : (
           <div className="inline-state">
-            <p>{activePair && !activePair.food ? 'Món AI nhận diện chưa có trong danh mục quán ăn.' : 'Chưa tìm thấy quán phù hợp với món ăn này.'}</p>
+            <p>{activeGroup && !activeGroup.food ? 'Món AI nhận diện chưa có trong danh mục quán ăn.' : 'Chưa tìm thấy quán phù hợp với món ăn này.'}</p>
           </div>
         )}
       </section>

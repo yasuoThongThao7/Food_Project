@@ -1988,6 +1988,19 @@ body {
   color: #5b726b;
   font-weight: 600;
 }
+.detected-dish-conf {
+  color: #16483d !important;
+  font-weight: 700 !important;
+  line-height: 1.35;
+}
+.detected-dish-source {
+  font-size: 11px;
+  color: #7d8f88;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .unmatched-note {
   font-size: 13px;
   margin-top: 12px;
