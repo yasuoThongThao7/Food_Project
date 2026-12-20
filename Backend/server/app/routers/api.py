@@ -1426,21 +1426,21 @@ def predict_food(
         logger.exception("Prediction error")
         raise ApiError(500, "INTERNAL", "Đã có lỗi xảy ra trong quá trình nhận diện.") from exc
 
-    # 4. Đã đăng nhập và nhận diện được món -> lưu lịch sử (lỗi lưu không làm hỏng kết quả)
+    # 4. Đã đăng nhập và nhận diện được món -> lưu lịch sử (khử trùng food_id theo lớp khi có nhiều đĩa cùng món)
     if user and result.get("success"):
         image_path: str | None = None
         try:
-            names = [dish["class_name"] for dish in result["dishes"]]
+            unique_names = list(dict.fromkeys(dish["class_name"] for dish in result["dishes"]))
             food_ids = {
                 food.ai_label: food.id
                 for food in db.scalars(
-                    select(Food).where(Food.ai_label.in_(names), Food.is_active.is_(True))
+                    select(Food).where(Food.ai_label.in_(unique_names), Food.is_active.is_(True))
                 )
             }
             image_path = _save_prediction_image(image_bytes)
             history = SearchHistory(
                 user_id=user.id,
-                detected_food_ids=[food_ids[name] for name in names if name in food_ids],
+                detected_food_ids=[food_ids[name] for name in unique_names if name in food_ids],
                 image_path=image_path,
                 result_json=result,
             )

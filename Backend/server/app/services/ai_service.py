@@ -26,6 +26,7 @@ NUM_CLASSES = 43
 # Ngưỡng phát hiện và định tuyến (Smart Conditional Cascade Thresholds)
 YOLO_PROPOSAL_CONF = 0.25      # Hạ xuống 0.25 ở bước 1 để không bỏ sót các món khó
 YOLO_IOU_THRESHOLD = 0.45      # Ngưỡng NMS của YOLO
+SPATIAL_DEDUP_IOU = 0.70       # Chỉ loại 2 khung chồng khít lên cùng 1 đĩa (IoU > 0.70), giữ mọi đĩa tách biệt
 FINAL_CONF_THRESHOLD = 0.35    # Ngưỡng hiển thị cuối cùng trả về cho Frontend (>= 35%)
 HIGH_CONF_BYPASS_CNN = 0.80    # Nếu YOLO >= 0.80 VÀ không thuộc nhóm dễ nhầm -> Bỏ qua CNN
 
@@ -488,6 +489,39 @@ def fuse_yolo_and_cnn_decision(
 # ==============================================================================
 # 5. HÀM XỬ LÝ CHÍNH ĐƯỢC GỌI TỪ API ENDPOINT `/predict`
 # ==============================================================================
+def _compute_iou(box_a: List[float], box_b: List[float]) -> float:
+    """Tính IoU giữa 2 bounding box dạng [x1, y1, x2, y2]."""
+    ix1 = max(box_a[0], box_b[0])
+    iy1 = max(box_a[1], box_b[1])
+    ix2 = min(box_a[2], box_b[2])
+    iy2 = min(box_a[3], box_b[3])
+    inter_w = max(0.0, ix2 - ix1)
+    inter_h = max(0.0, iy2 - iy1)
+    inter_area = inter_w * inter_h
+    if inter_area <= 0.0:
+        return 0.0
+    area_a = max(0.0, box_a[2] - box_a[0]) * max(0.0, box_a[3] - box_a[1])
+    area_b = max(0.0, box_b[2] - box_b[0]) * max(0.0, box_b[3] - box_b[1])
+    union = area_a + area_b - inter_area
+    return inter_area / union if union > 0.0 else 0.0
+
+
+def _spatial_nms_filter(
+    candidates: List[Dict[str, Any]], iou_threshold: float = SPATIAL_DEDUP_IOU
+) -> List[Dict[str, Any]]:
+    """
+    Giữ lại TẤT CẢ các đối tượng tách biệt (kể cả trùng tên món),
+    chỉ loại bỏ khung có xác suất thấp hơn khi chồng khít lên cùng 1 đĩa (IoU > iou_threshold).
+    """
+    sorted_cands = sorted(candidates, key=lambda x: x["conf_raw"], reverse=True)
+    kept: List[Dict[str, Any]] = []
+    for cand in sorted_cands:
+        if any(_compute_iou(cand["xyxy"], prev["xyxy"]) > iou_threshold for prev in kept):
+            continue
+        kept.append(cand)
+    return kept
+
+
 def process_image_and_predict(
     file_bytes: bytes,
     yolo_model_id: Optional[str] = None,
@@ -565,7 +599,9 @@ def process_image_and_predict(
             prop["final_conf_raw"] = final_conf
             prop["source_model"] = src_tag
 
-    best_per_class: Dict[str, Dict[str, Any]] = {}
+    # Giữ TẤT CẢ các đối tượng đạt ngưỡng >= 35% (KHÔNG lọc trùng theo lớp),
+    # chỉ khử trùng không gian nếu 2 khung đè khít lên cùng 1 đĩa (IoU > 0.70)
+    valid_objects: List[Dict[str, Any]] = []
     for prop in proposals:
         conf_final = prop["final_conf_raw"]
         if conf_final < FINAL_CONF_THRESHOLD:
@@ -573,16 +609,16 @@ def process_image_and_predict(
 
         cls_id = prop["final_cls_id"]
         cls_name = active_yolo.names[cls_id]
+        valid_objects.append({
+            "class_id": cls_id,
+            "class_name": cls_name,
+            "conf_raw": conf_final,
+            "confidence": round(conf_final * 100, 2),
+            "xyxy": prop["xyxy"],
+            "source_model": prop["source_model"],
+        })
 
-        if cls_name not in best_per_class or conf_final > best_per_class[cls_name]["conf_raw"]:
-            best_per_class[cls_name] = {
-                "class_id": cls_id,
-                "class_name": cls_name,
-                "conf_raw": conf_final,
-                "confidence": round(conf_final * 100, 2),
-                "xyxy": prop["xyxy"],
-                "source_model": prop["source_model"],
-            }
+    sorted_items = _spatial_nms_filter(valid_objects, iou_threshold=SPATIAL_DEDUP_IOU)
 
     elapsed_ms = round((time.perf_counter() - t_start) * 1000, 2)
     models_used = {
@@ -592,7 +628,7 @@ def process_image_and_predict(
         "cnn_label": cnn_spec["short_label"],
     }
 
-    if not best_per_class:
+    if not sorted_items:
         response = {
             "success": False,
             "require_retake": True,
@@ -608,17 +644,17 @@ def process_image_and_predict(
         logger.info("AI prediction response:\n%s", json.dumps(response, ensure_ascii=False, indent=2))
         return response
 
-    sorted_items = sorted(best_per_class.values(), key=lambda x: x["conf_raw"], reverse=True)
     dishes_output = []
 
-    for idx, item in enumerate(sorted_items, start=1):
+    for obj_idx, item in enumerate(sorted_items):
         x1, y1, x2, y2 = item["xyxy"]
         x1, y1 = max(0.0, x1), max(0.0, y1)
         x2, y2 = min(float(img_width), x2), min(float(img_height), y2)
-        color = COLOR_PALETTE[(idx - 1) % len(COLOR_PALETTE)]
+        color = COLOR_PALETTE[obj_idx % len(COLOR_PALETTE)]
 
         dishes_output.append({
-            "order": idx,
+            "id": obj_idx,
+            "order": obj_idx + 1,
             "class_id": item["class_id"],
             "class_name": item["class_name"],
             "confidence": item["confidence"],

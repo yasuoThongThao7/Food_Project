@@ -246,7 +246,10 @@ export function SearchPage() {
     }
   });
 
-  const detectedLabels = search.data?.dishes.map((dish) => dish.class_name) ?? [];
+  const detectedLabels = useMemo(
+    () => Array.from(new Set(search.data?.dishes.map((dish) => dish.class_name) ?? [])),
+    [search.data]
+  );
   const foodCatalog = useQuery({
     queryKey: queryKeys.predictionFoods(detectedLabels),
     queryFn: () => getFoods({ page: 1, limit: 50 }),
@@ -256,7 +259,8 @@ export function SearchPage() {
   const matchedDishPairs = useMemo(() => {
     const dishes = search.data?.dishes ?? [];
     const items = foodCatalog.data?.items ?? [];
-    return dishes.map((dish) => ({
+    return dishes.map((dish, idx) => ({
+      instanceId: dish.id ?? idx,
       dish,
       food: items.find((item) => normalizeAiLabel(item.aiLabel) === normalizeAiLabel(dish.class_name)) ?? null
     }));
@@ -289,7 +293,7 @@ export function SearchPage() {
 
   const activePair = selected === 'all'
     ? null
-    : matchedDishPairs.find((pair) => pair.dish.order === selected) ?? null;
+    : matchedDishPairs.find((pair) => pair.instanceId === selected) ?? null;
 
   const displayedRestaurants = useMemo(() => {
     if (activePair) {
@@ -361,8 +365,8 @@ export function SearchPage() {
   const activeYoloOption = aiModels.data?.yolo_models.find((m) => m.id === selectedYolo);
   const activeCnnOption = aiModels.data?.cnn_models.find((m) => m.id === selectedCnn);
   const currentLatencyMs = search.data?.inference_ms ?? search.data?.inference_time_ms;
-  const toggleDishSelection = (order: number) => {
-    setSelected((curr) => (curr === order && (search.data?.dishes.length ?? 0) > 1 ? 'all' : order));
+  const toggleDishSelection = (instanceId: number) => {
+    setSelected((curr) => (curr === instanceId && (search.data?.dishes.length ?? 0) > 1 ? 'all' : instanceId));
   };
 
   return <div className="content-page ai-search-page">
@@ -454,15 +458,14 @@ export function SearchPage() {
                         else setImgOrientation('square');
                       }}
                     />
-                    {search.data?.dishes.map((dish) => {
-                      const isFocused = selected === 'all' || selected === dish.order;
-                      const isActive = selected === dish.order;
+                    {matchedDishPairs.map(({ instanceId, dish, food }) => {
+                      const isFocused = selected === 'all' || selected === instanceId;
+                      const isActive = selected === instanceId;
                       const labelRight = dish.box_percent.left + dish.box_percent.width > 75 || dish.box_percent.left > 60;
-                      const matchedFood = matchedDishPairs.find((p) => p.dish.order === dish.order)?.food;
-                      const displayName = matchedFood?.name ?? dish.class_name.replaceAll('_', ' ');
+                      const displayName = food?.name ?? dish.class_name.replaceAll('_', ' ');
                       return (
                         <div
-                          key={dish.order}
+                          key={instanceId}
                           role="button"
                           tabIndex={0}
                           aria-label={`Chọn món #${dish.order} ${displayName} (${dish.confidence}%)`}
@@ -478,12 +481,12 @@ export function SearchPage() {
                           }}
                           onClick={(event) => {
                             event.stopPropagation();
-                            toggleDishSelection(dish.order);
+                            toggleDishSelection(instanceId);
                           }}
                           onKeyDown={(event) => {
                             if (event.key === 'Enter' || event.key === ' ') {
                               event.preventDefault();
-                              toggleDishSelection(dish.order);
+                              toggleDishSelection(instanceId);
                             }
                           }}
                         >
@@ -610,15 +613,15 @@ export function SearchPage() {
                         </span>
                       </button>
                     )}
-                    {matchedDishPairs.map(({ dish, food }) => {
-                      const isSelected = selected === dish.order;
+                    {matchedDishPairs.map(({ instanceId, dish, food }) => {
+                      const isSelected = selected === instanceId;
                       return (
                         <button
                           type="button"
-                          key={dish.order}
+                          key={instanceId}
                           className={isSelected ? 'detected-dish-card active' : 'detected-dish-card'}
                           style={{ borderColor: isSelected ? dish.color : undefined }}
-                          onClick={() => toggleDishSelection(dish.order)}
+                          onClick={() => toggleDishSelection(instanceId)}
                         >
                           <span className="detected-dish-dot" style={{ backgroundColor: dish.color }}>
                             #{dish.order}

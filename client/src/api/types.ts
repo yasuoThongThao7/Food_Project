@@ -98,6 +98,7 @@ export interface Article {
 }
 
 export interface PredictionDish {
+  id?: number;
   order: number;
   class_id: number;
   class_name: string;
