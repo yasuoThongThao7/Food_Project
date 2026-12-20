@@ -645,12 +645,16 @@ def process_image_and_predict(
         return response
 
     dishes_output = []
+    class_color_map: Dict[int, str] = {}
 
     for obj_idx, item in enumerate(sorted_items):
         x1, y1, x2, y2 = item["xyxy"]
         x1, y1 = max(0.0, x1), max(0.0, y1)
         x2, y2 = min(float(img_width), x2), min(float(img_height), y2)
-        color = COLOR_PALETTE[obj_idx % len(COLOR_PALETTE)]
+        cid = item["class_id"]
+        if cid not in class_color_map:
+            class_color_map[cid] = COLOR_PALETTE[len(class_color_map) % len(COLOR_PALETTE)]
+        color = class_color_map[cid]
 
         dishes_output.append({
             "id": obj_idx,
