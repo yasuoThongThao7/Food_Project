@@ -37,12 +37,15 @@ export function Navbar({ user, onLogout }: { user: User | null; onLogout: () => 
       </Link>
       <button className="mobile-menu" aria-label="Mở menu" aria-expanded={open} onClick={() => setOpen(!open)}>☰</button>
       <nav className={open ? 'nav-links nav-open' : 'nav-links'}>
-        <NavLink to="/foods"><span className="nav-symbol" aria-hidden="true">♨</span>Món ngon</NavLink>
-        <NavLink to="/restaurants"><span className="nav-symbol" aria-hidden="true">⌂</span>Quán ăn</NavLink>
-        <NavLink to="/articles"><span className="nav-symbol" aria-hidden="true">▤</span>Cẩm nang</NavLink>
-        {user && <NavLink to="/favorites">Đã lưu</NavLink>}
-        {user?.role === 'ADMIN' && <NavLink to="/admin">Quản trị</NavLink>}
-        {user ? <><Link to="/itinerary" className="nav-cta">Lộ trình của tôi</Link><button className="nav-logout" onClick={onLogout}>Đăng xuất</button></> : <Link to="/login" className="nav-cta">Đăng nhập</Link>}
+        <NavLink to="/search" className={({ isActive }) => isActive ? 'nav-image-search active' : 'nav-image-search'} onClick={() => setOpen(false)}>
+          <span aria-hidden="true">📷</span>Tìm bằng hình ảnh
+        </NavLink>
+        <NavLink to="/foods" onClick={() => setOpen(false)}><span className="nav-symbol" aria-hidden="true">♨</span>Món ngon</NavLink>
+        <NavLink to="/restaurants" onClick={() => setOpen(false)}><span className="nav-symbol" aria-hidden="true">⌂</span>Quán ăn</NavLink>
+        <NavLink to="/articles" onClick={() => setOpen(false)}><span className="nav-symbol" aria-hidden="true">▤</span>Cẩm nang</NavLink>
+        {user && <NavLink to="/favorites" onClick={() => setOpen(false)}>Đã lưu</NavLink>}
+        {user?.role === 'ADMIN' && <NavLink to="/admin" onClick={() => setOpen(false)}>Quản trị</NavLink>}
+        {user ? <><Link to="/itinerary" className="nav-cta" onClick={() => setOpen(false)}>Lộ trình của tôi</Link><button className="nav-logout" onClick={onLogout}>Đăng xuất</button></> : <Link to="/login" className="nav-cta" onClick={() => setOpen(false)}>Đăng nhập</Link>}
       </nav>
       <div className="nav-skyline" aria-hidden="true">
         <svg viewBox="0 0 210 38">
@@ -135,7 +138,16 @@ export function SearchBox({ value, onChange, placeholder = 'Tìm kiếm...' }: {
     const timer = window.setTimeout(() => onChange(local), 400);
     return () => window.clearTimeout(timer);
   }, [local, onChange]);
-  return <label className="search-box"><span aria-hidden="true">⌕</span><span className="sr-only">Tìm kiếm</span><input value={local} onChange={(event) => setLocal(event.target.value)} placeholder={placeholder} /></label>;
+  return (
+    <label className="search-box">
+      <span aria-hidden="true">⌕</span>
+      <span className="sr-only">Tìm kiếm</span>
+      <input value={local} onChange={(event) => setLocal(event.target.value)} placeholder={placeholder} />
+      <Link to="/search" className="search-box-camera" title="Tìm món bằng hình ảnh" aria-label="Tìm món bằng hình ảnh">
+        📷
+      </Link>
+    </label>
+  );
 }
 
 export function PageHeading({ eyebrow, title, description, action }: { eyebrow?: string; title: string; description?: string; action?: ReactNode }) {
