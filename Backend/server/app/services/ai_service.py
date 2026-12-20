@@ -1,10 +1,10 @@
+import gc
 import io
 import json
 import logging
-import os
 import time
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import torch
 import torch.nn as nn
@@ -16,35 +16,25 @@ from ultralytics import YOLO
 logger = logging.getLogger(__name__)
 
 # ==============================================================================
-# 1. CẤU HÌNH ĐƯỜNG DẪN MÔ HÌNH & SIÊU THAM SỐ SUY LUẬN
+# 1. CẤU HÌNH ĐƯỜNG DẪN TRỌNG SỐ TRONG app/weights/ & SIÊU THAM SỐ SUY LUẬN
 # ==============================================================================
-# Tự động tìm file trọng số ở thư mục gốc của project hoặc thông qua biến môi trường
-BASE_DIR = Path(__file__).resolve().parent.parent
-YOLO_MODEL_PATH = os.environ.get("YOLO_MODEL_PATH", str(BASE_DIR / "model_yolov11_v1.pt"))
-CNN_MODEL_PATH = os.environ.get("CNN_MODEL_PATH", str(BASE_DIR / "model_resnet50_v1.pth"))
-
-# Nếu chạy lệnh từ thư mục hiện hành mà đường dẫn tuyệt đối chưa khớp, fallback về tên file tương đối
-if not Path(YOLO_MODEL_PATH).exists() and Path("model_yolov11_v1.pt").exists():
-    YOLO_MODEL_PATH = "model_yolov11_v1.pt"
-if not Path(CNN_MODEL_PATH).exists() and Path("model_resnet50_v1.pth").exists():
-    CNN_MODEL_PATH = "model_resnet50_v1.pth"
+APP_DIR = Path(__file__).resolve().parent.parent  # .../Backend/server/app
+WEIGHTS_DIR = APP_DIR / "weights"
 
 NUM_CLASSES = 43
 
 # Ngưỡng phát hiện và định tuyến (Smart Conditional Cascade Thresholds)
-YOLO_PROPOSAL_CONF = 0.25      # Hạ xuống 0.25 ở bước 1 để không bỏ sót các món khó (Bánh bột lọc, Mít trộn)
+YOLO_PROPOSAL_CONF = 0.25      # Hạ xuống 0.25 ở bước 1 để không bỏ sót các món khó
 YOLO_IOU_THRESHOLD = 0.45      # Ngưỡng NMS của YOLO
+SPATIAL_DEDUP_IOU = 0.70       # Chỉ loại 2 khung chồng khít lên cùng 1 đĩa (IoU > 0.70), giữ mọi đĩa tách biệt
 FINAL_CONF_THRESHOLD = 0.35    # Ngưỡng hiển thị cuối cùng trả về cho Frontend (>= 35%)
-HIGH_CONF_BYPASS_CNN = 0.80    # Nếu YOLO >= 0.80 VÀ không thuộc nhóm dễ nhầm -> Bỏ qua CNN để tăng tốc
+HIGH_CONF_BYPASS_CNN = 0.80    # Nếu YOLO >= 0.80 VÀ không thuộc nhóm dễ nhầm -> Bỏ qua CNN
 
-# Tham số cắt ảnh cho CNN (Khớp 100% với pipeline tạo Dataset-CNN-43class)
-CONTEXT_PADDING = 0.05         # Mở rộng 5% mỗi cạnh Bounding Box để giữ ngữ cảnh bát/đĩa
-MIN_CNN_BOX_SIZE = 32          # Khung nhỏ hơn 32x32 px sẽ giữ nguyên kết quả YOLO (tránh vỡ hạt khi phóng lên 224x224)
-LABEL_SMOOTHING_FACTOR = 0.90  # Hiệu chuẩn lại xác suất đỉnh của Exp03 (do train với label_smoothing=0.1)
+# Tham số cắt ảnh cho CNN (Khớp 100% với pipeline huấn luyện 43 lớp)
+CONTEXT_PADDING = 0.05
+MIN_CNN_BOX_SIZE = 32
+LABEL_SMOOTHING_FACTOR = 0.90  # Hiệu chuẩn xác suất cho các bản train với label_smoothing=0.1
 
-# Danh sách ID các lớp thuộc nhóm:
-# (1) 8 đặc sản Đà Nẵng (ID 35 -> 42)
-# (2) Các cặp món có giao thoa đặc trưng mạnh (Món cuốn, Cơm gà, Món nước sợi trắng, Món trộn)
 DANANG_CLASS_IDS = set(range(35, 43))
 CONFUSABLE_CLASS_IDS = {
     0,   # Banh canh
@@ -53,18 +43,17 @@ CONFUSABLE_CLASS_IDS = {
     13,  # Bun rieu
     14,  # Cha gio
     15,  # Com tam
-    16,  # Goi cuon (dễ nhầm với banh_trang_cuon_thit_heo)
+    16,  # Goi cuon
     18,  # Hu tieu
     22,  # Pho
     25,  # Banh beo
     26,  # Cao lau
     27,  # Mi Quang
     29,  # Bun cha ca
-    30,  # Com chien ga (dễ nhầm với com_ga_hoi_an)
-    32,  # Nom hoa chuoi (dễ nhầm với mit_tron)
+    30,  # Com chien ga
+    32,  # Nom hoa chuoi
 } | DANANG_CLASS_IDS
 
-# Bảng mã màu nổi bật gắn cho từng món ăn trên Frontend
 COLOR_PALETTE = [
     "#FF3B30",  # 1. Đỏ cam
     "#34C759",  # 2. Xanh lá
@@ -76,9 +65,124 @@ COLOR_PALETTE = [
     "#FFCC00",  # 8. Vàng tươi
 ]
 
+# Danh sách 2 model YOLO trong app/weights/yolo/
+YOLO_SPECS: List[Dict[str, Any]] = [
+    {
+        "id": "yolo11n",
+        "label": "YOLO11n (Mặc định)",
+        "short_label": "YOLO11n",
+        "is_default": True,
+        "path": WEIGHTS_DIR / "yolo" / "yolov11" / "yolov11.pt",
+    },
+    {
+        "id": "yolov8n",
+        "label": "YOLOv8n (Đối chứng)",
+        "short_label": "YOLOv8n",
+        "is_default": False,
+        "path": WEIGHTS_DIR / "yolo" / "yolov8" / "yolov8.pt",
+    },
+]
+
+# Danh sách 2 model CNN tốt nhất trong app/weights/cnn/ + tùy chọn tắt CNN
+CNN_SPECS: List[Dict[str, Any]] = [
+    {
+        "id": "efficientnet_b0",
+        "label": "EfficientNet-B0 + GeM + Balanced Loss (Mặc định)",
+        "short_label": "EfficientNet-B0 GeM",
+        "arch": "efficientnet_b0_gem",
+        "use_label_smoothing_cal": True,
+        "is_default": True,
+        "path": WEIGHTS_DIR / "cnn" / "effecient" / "EfficientNetB0.pth",
+    },
+    {
+        "id": "resnet50",
+        "label": "ResNet-50 + CBAM + Balanced Loss",
+        "short_label": "ResNet-50 CBAM",
+        "arch": "resnet50_cbam",
+        "use_label_smoothing_cal": True,
+        "is_default": False,
+        "path": WEIGHTS_DIR / "cnn" / "resnet50" / "resnet50.pth",
+    },
+    {
+        "id": "none",
+        "label": "Không dùng CNN (YOLO Only)",
+        "short_label": "YOLO Only",
+        "arch": "none",
+        "use_label_smoothing_cal": False,
+        "is_default": False,
+        "path": None,
+    },
+]
+
+
+def _build_registry() -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]]]:
+    yolo_reg: Dict[str, Dict[str, Any]] = {}
+    for spec in YOLO_SPECS:
+        if spec["path"] is not None and spec["path"].is_file():
+            yolo_reg[spec["id"]] = spec
+        else:
+            logger.warning("YOLO weight not found for '%s': %s", spec["id"], spec["path"])
+
+    cnn_reg: Dict[str, Dict[str, Any]] = {}
+    for spec in CNN_SPECS:
+        if spec["id"] == "none":
+            cnn_reg["none"] = spec
+            continue
+        if spec["path"] is not None and spec["path"].is_file():
+            cnn_reg[spec["id"]] = spec
+        else:
+            logger.warning("CNN weight not found for '%s': %s", spec["id"], spec["path"])
+    return yolo_reg, cnn_reg
+
+
+YOLO_REGISTRY, CNN_REGISTRY = _build_registry()
+
+DEFAULT_YOLO_ID = (
+    "yolo11n" if "yolo11n" in YOLO_REGISTRY else next(iter(YOLO_REGISTRY.keys()), "")
+)
+DEFAULT_CNN_ID = (
+    "efficientnet_b0"
+    if "efficientnet_b0" in CNN_REGISTRY
+    else (
+        "resnet50"
+        if "resnet50" in CNN_REGISTRY
+        else next(iter(CNN_REGISTRY.keys()), "none")
+    )
+)
+
+
+def get_available_models() -> Dict[str, Any]:
+    """Trả về danh sách model YOLO & CNN thực tế tìm thấy trong app/weights/ kèm model mặc định."""
+    return {
+        "yolo_models": [
+            {
+                "id": item["id"],
+                "label": item["label"],
+                "short_label": item["short_label"],
+                "is_default": item["id"] == DEFAULT_YOLO_ID,
+            }
+            for item in YOLO_REGISTRY.values()
+        ],
+        "cnn_models": [
+            {
+                "id": item["id"],
+                "label": item["label"],
+                "short_label": item["short_label"],
+                "use_label_smoothing_cal": item["use_label_smoothing_cal"],
+                "is_default": item["id"] == DEFAULT_CNN_ID,
+            }
+            for item in CNN_REGISTRY.values()
+        ],
+        "defaults": {
+            "yolo": DEFAULT_YOLO_ID,
+            "cnn": DEFAULT_CNN_ID,
+        },
+        "device": str(DEVICE),
+    }
+
 
 # ==============================================================================
-# 2. ĐỊNH NGHĨA KIẾN TRÚC RESNET-50 + CBAM (KHỚP 100% VỚI FILE TRAIN EXP03)
+# 2. ĐỊNH NGHĨA KIẾN TRÚC CNN (EFFICIENTNET-B0 + GeM & RESNET-50 + CBAM)
 # ==============================================================================
 class ChannelAttention(nn.Module):
     def __init__(self, in_planes: int, reduction: int = 16):
@@ -126,7 +230,6 @@ class CBAMBlock(nn.Module):
 class ResNet50_CBAM(nn.Module):
     def __init__(self, num_classes: int = NUM_CLASSES):
         super().__init__()
-        # weights=None khi khởi tạo ở Backend để không phải tải lại file 98MB của ImageNet từ internet
         base = models.resnet50(weights=None)
         self.conv1 = base.conv1
         self.bn1 = base.bn1
@@ -151,21 +254,61 @@ class ResNet50_CBAM(nn.Module):
         return self.classifier(torch.flatten(self.avgpool(x), 1))
 
 
+class GeM(nn.Module):
+    """Generalized Mean Pooling với tham số p học được (clamp >= 1.0)."""
+
+    def __init__(self, p: float = 3.0, eps: float = 1e-6):
+        super().__init__()
+        self.p = nn.Parameter(torch.ones(1) * p)
+        self.eps = eps
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        p = self.p.clamp(min=1.0)
+        orig_dtype = x.dtype
+        x_fp32 = x.float().clamp(min=self.eps).pow(p)
+        out = F.adaptive_avg_pool2d(x_fp32, (1, 1)).pow(1.0 / p)
+        return out.to(orig_dtype)
+
+
+def _build_cnn_architecture(arch: str, num_classes: int = NUM_CLASSES) -> nn.Module:
+    if arch == "efficientnet_b0_gem":
+        net = models.efficientnet_b0(weights=None)
+        net.avgpool = GeM(p=3.0, eps=1e-6)
+        in_features = net.classifier[1].in_features  # 1280
+        net.classifier = nn.Sequential(
+            nn.Dropout(p=0.3, inplace=True),
+            nn.Linear(in_features, num_classes),
+        )
+        return net
+    if arch == "efficientnet_b0":
+        net = models.efficientnet_b0(weights=None)
+        in_features = net.classifier[1].in_features  # 1280
+        net.classifier[1] = nn.Linear(in_features, num_classes)
+        return net
+    if arch == "resnet50_cbam":
+        return ResNet50_CBAM(num_classes=num_classes)
+    if arch == "resnet50":
+        net = models.resnet50(weights=None)
+        net.fc = nn.Linear(net.fc.in_features, num_classes)
+        return net
+    raise ValueError(f"Kiến trúc CNN không được hỗ trợ: {arch}")
+
+
 # ==============================================================================
-# 3. KHỞI TẠO THIẾT BỊ & NẠP MÔ HÌNH MỘT LẦN KHI START SERVER
+# 3. THIẾT BỊ & LAZY-LOADING + CACHE GIỚI HẠN (TỐI ĐA 1 YOLO + 1 CNN TRONG RAM)
 # ==============================================================================
 def get_optimal_device() -> torch.device:
     if torch.cuda.is_available():
         return torch.device("cuda")
     if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
-        return torch.device("mps")  # Tối ưu cho Apple Silicon (MacBook M1/M2/M3)
+        return torch.device("mps")
     return torch.device("cpu")
 
 
 DEVICE = get_optimal_device()
-logger.info(f"🚀 AI Service đang chạy trên thiết bị: {DEVICE}")
+logger.info("AI Service device: %s | YOLO models: %s | CNN models: %s",
+            DEVICE, list(YOLO_REGISTRY.keys()), list(CNN_REGISTRY.keys()))
 
-# Phép biến đổi ảnh chuẩn cho CNN Evaluation (Resize 256 -> CenterCrop 224 -> Normalize ImageNet)
 IMAGENET_MEAN = [0.485, 0.456, 0.406]
 IMAGENET_STD = [0.229, 0.224, 0.225]
 
@@ -176,83 +319,117 @@ cnn_eval_transform = transforms.Compose([
     transforms.Normalize(mean=IMAGENET_MEAN, std=IMAGENET_STD),
 ])
 
-# 3.1. Nạp mô hình YOLO11
-if not Path(YOLO_MODEL_PATH).exists():
-    raise FileNotFoundError(f"❌ Không tìm thấy trọng số YOLO tại: {YOLO_MODEL_PATH}")
+_cached_yolo: Dict[str, Any] = {"id": None, "model": None}
+_cached_cnn: Dict[str, Any] = {"id": None, "model": None}
 
-yolo_model = YOLO(YOLO_MODEL_PATH)
-logger.info(f"✅ Đã nạp thành công mô hình YOLO: {YOLO_MODEL_PATH}")
 
-# 3.2. Nạp mô hình CNN (ResNet-50 + CBAM Exp03)
-cnn_model: Optional[nn.Module] = None
+def _release_memory() -> None:
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+    elif hasattr(torch, "mps") and hasattr(torch.mps, "empty_cache") and torch.backends.mps.is_available():
+        torch.mps.empty_cache()
 
-def load_cnn_model(weight_path: str) -> Optional[nn.Module]:
-    path_obj = Path(weight_path)
-    if not path_obj.exists():
+
+def get_yolo_model(yolo_id: Optional[str] = None) -> Tuple[str, Dict[str, Any], YOLO]:
+    chosen_id = (yolo_id or DEFAULT_YOLO_ID).strip()
+    if chosen_id not in YOLO_REGISTRY:
+        raise ValueError(f"Model YOLO không hợp lệ hoặc chưa có trọng số: '{chosen_id}'")
+
+    spec = YOLO_REGISTRY[chosen_id]
+    if _cached_yolo["id"] == chosen_id and _cached_yolo["model"] is not None:
+        return chosen_id, spec, _cached_yolo["model"]
+
+    if _cached_yolo["model"] is not None:
+        logger.info("Unloading previous YOLO model: %s", _cached_yolo["id"])
+        _cached_yolo["model"] = None
+        _cached_yolo["id"] = None
+        _release_memory()
+
+    weight_path = spec["path"]
+    logger.info("Loading YOLO model [%s] from: %s", chosen_id, weight_path)
+    model = YOLO(str(weight_path))
+    _cached_yolo["id"] = chosen_id
+    _cached_yolo["model"] = model
+    return chosen_id, spec, model
+
+
+def get_cnn_model(cnn_id: Optional[str] = None) -> Tuple[str, Dict[str, Any], Optional[nn.Module]]:
+    chosen_id = (cnn_id or DEFAULT_CNN_ID).strip()
+    if chosen_id not in CNN_REGISTRY:
+        raise ValueError(f"Model CNN không hợp lệ hoặc chưa có trọng số: '{chosen_id}'")
+
+    spec = CNN_REGISTRY[chosen_id]
+    if chosen_id == "none":
+        if _cached_cnn["model"] is not None:
+            logger.info("Unloading previous CNN model (%s) for YOLO-Only mode", _cached_cnn["id"])
+            _cached_cnn["model"] = None
+            _cached_cnn["id"] = None
+            _release_memory()
+        return "none", spec, None
+
+    if _cached_cnn["id"] == chosen_id and _cached_cnn["model"] is not None:
+        return chosen_id, spec, _cached_cnn["model"]
+
+    if _cached_cnn["model"] is not None:
+        logger.info("Unloading previous CNN model: %s", _cached_cnn["id"])
+        _cached_cnn["model"] = None
+        _cached_cnn["id"] = None
+        _release_memory()
+
+    weight_path = spec["path"]
+    ckpt = torch.load(weight_path, map_location=DEVICE, weights_only=False)
+    state_dict = (
+        ckpt["model_state_dict"]
+        if isinstance(ckpt, dict) and "model_state_dict" in ckpt
+        else ckpt
+    )
+    arch = spec["arch"]
+    # Tự động nhận diện kiến trúc thực tế từ state_dict để tránh lệch file trọng số
+    if arch == "resnet50_cbam" and not any("cbam" in k or "classifier" in k for k in state_dict.keys()):
         logger.warning(
-            f"⚠️ Không tìm thấy file trọng số CNN tại '{weight_path}'. "
-            f"Hệ thống sẽ tự động chạy ở chế độ dự phòng (YOLO-Only)."
+            "Checkpoint '%s' không chứa khóa CBAM (là bản ResNet-50 Baseline); tự động chuyển sang kiến trúc resnet50.",
+            weight_path,
         )
-        return None
+        arch = "resnet50"
+    elif arch == "efficientnet_b0_gem" and not any("avgpool.p" in k for k in state_dict.keys()):
+        logger.warning(
+            "Checkpoint '%s' không chứa khóa GeM (avgpool.p); tự động chuyển sang kiến trúc efficientnet_b0.",
+            weight_path,
+        )
+        arch = "efficientnet_b0"
 
-    try:
-        ckpt = torch.load(path_obj, map_location=DEVICE, weights_only=False)
-        state_dict = ckpt["model_state_dict"] if isinstance(ckpt, dict) and "model_state_dict" in ckpt else ckpt
+    logger.info("Loading CNN model [%s] (%s) from: %s", chosen_id, arch, weight_path)
+    net = _build_cnn_architecture(arch, num_classes=NUM_CLASSES)
+    net.load_state_dict(state_dict, strict=True)
+    net.to(DEVICE)
+    net.eval()
 
-        # Tự động kiểm tra xem file .pth là bản ResNet50_CBAM (Exp02/Exp03) hay ResNet50 thuần (Exp01)
-        is_cbam = any("cbam" in k or "classifier" in k for k in state_dict.keys())
-        if is_cbam:
-            net = ResNet50_CBAM(num_classes=NUM_CLASSES)
-            arch_name = "ResNet50_CBAM (Exp03)"
-        else:
-            net = models.resnet50(weights=None)
-            net.fc = nn.Linear(net.fc.in_features, NUM_CLASSES)
-            arch_name = "ResNet50_Baseline (Exp01)"
-
-        net.load_state_dict(state_dict, strict=True)
-        net.to(DEVICE)
-        net.eval()
-        logger.info(f"✅ Đã nạp thành công mô hình CNN [{arch_name}] từ: {weight_path}")
-        return net
-    except Exception as exc:
-        logger.error(f"❌ Lỗi khi nạp mô hình CNN ({weight_path}): {exc}. Chuyển sang chế độ YOLO-Only.")
-        return None
-
-
-cnn_model = load_cnn_model(CNN_MODEL_PATH)
+    _cached_cnn["id"] = chosen_id
+    _cached_cnn["model"] = net
+    return chosen_id, spec, net
 
 
 # ==============================================================================
-# 4. CÁC HÀM HỖ TRỢ CẮT ẢNH, ĐỊNH TUYẾN & HỢP NHẤT XÁC SUẤT (LATE FUSION)
+# 4. ĐỊNH TUYẾN & HỢP NHẤT XÁC SUẤT (SMART CONDITIONAL CASCADE + SEMANTIC VETO)
 # ==============================================================================
-def should_trigger_cnn(cls_id: int, conf_yolo: float, box_w: float, box_h: float) -> bool:
-    """
-    Bộ định tuyến thông minh (Smart Conditional Router):
-    Quyết định xem một khung hình của YOLO có cần đưa qua CNN thẩm định lại hay không.
-    """
-    if cnn_model is None:
+def should_trigger_cnn(
+    cls_id: int, conf_yolo: float, box_w: float, box_h: float, cnn_enabled: bool
+) -> bool:
+    if not cnn_enabled:
         return False
-
-    # 1. Nếu vùng cắt quá nhỏ (< 32x32 pixel), phóng lên 224x224 sẽ bị nhòe -> Giữ nguyên YOLO
     if box_w < MIN_CNN_BOX_SIZE or box_h < MIN_CNN_BOX_SIZE:
         return False
-
-    # 2. Nếu độ tự tin của YOLO chưa đạt ngưỡng chắc chắn (< 0.80) -> Kích hoạt CNN
     if conf_yolo < HIGH_CONF_BYPASS_CNN:
         return True
-
-    # 3. Ngay cả khi YOLO tự tin >= 0.80, nếu lớp dự đoán nằm trong nhóm Đặc sản Đà Nẵng
-    #    hoặc nhóm món dễ nhầm lẫn (Gỏi cuốn vs Bánh tráng cuốn thịt heo...) -> Bắt buộc CNN kiểm tra chéo
     if cls_id in CONFUSABLE_CLASS_IDS:
         return True
-
     return False
 
 
 def crop_with_context_padding(
     image: Image.Image, xyxy: List[float], img_w: int, img_h: int
 ) -> Image.Image:
-    """Cắt vùng món ăn kèm mở rộng biên 5% giống hệt quá trình tạo Dataset huấn luyện CNN."""
     x1, y1, x2, y2 = xyxy
     bw = x2 - x1
     bh = y2 - y1
@@ -267,62 +444,94 @@ def crop_with_context_padding(
 
 
 def fuse_yolo_and_cnn_decision(
-        yolo_cls_id: int,
-        yolo_conf: float,
-        cnn_probs: torch.Tensor,
+    yolo_cls_id: int,
+    yolo_conf: float,
+    cnn_probs: torch.Tensor,
+    use_label_smoothing_cal: bool,
+    yolo_tag: str,
+    cnn_tag: str,
 ) -> Tuple[int, float, str]:
-    """
-    Hợp nhất quyết định giữa YOLO11 và ResNet50_CBAM với điều kiện Semantic Veto nghiêm ngặt.
-    """
     cnn_cls_id = int(torch.argmax(cnn_probs).item())
     raw_cnn_conf = float(cnn_probs[cnn_cls_id].item())
 
-    # Hiệu chuẩn xác suất của Exp03 (Label Smoothing)
-    calibrated_cnn_conf = min(0.995, raw_cnn_conf / LABEL_SMOOTHING_FACTOR)
+    if use_label_smoothing_cal:
+        calibrated_cnn_conf = min(0.995, raw_cnn_conf / LABEL_SMOOTHING_FACTOR)
+        cnn_prob_for_yolo_cls = float(cnn_probs[yolo_cls_id].item()) / LABEL_SMOOTHING_FACTOR
+    else:
+        calibrated_cnn_conf = raw_cnn_conf
+        cnn_prob_for_yolo_cls = float(cnn_probs[yolo_cls_id].item())
 
-    # TRƯỜNG HỢP 1: Cả 2 cùng đồng thuận
     if cnn_cls_id == yolo_cls_id:
         fused_conf = (0.45 * yolo_conf) + (0.55 * calibrated_cnn_conf)
         final_conf = max(yolo_conf, fused_conf)
-        return yolo_cls_id, min(0.995, final_conf), "YOLO11+ResNet50_CBAM(Agreed)"
+        return yolo_cls_id, min(0.995, final_conf), f"{yolo_tag}+{cnn_tag}(Agreed)"
 
-    # TRƯỜNG HỢP 2: Bất đồng quan điểm (Disagreement)
-    cnn_prob_for_yolo_cls = float(cnn_probs[yolo_cls_id].item()) / LABEL_SMOOTHING_FACTOR
-
-    # Kịch bản A: Cả YOLO và CNN đều đang tranh luận trong nội bộ nhóm "dễ nhầm lẫn"
     both_in_confusable = (yolo_cls_id in CONFUSABLE_CLASS_IDS) and (cnn_cls_id in CONFUSABLE_CLASS_IDS)
+    valid_internal_refinement = (
+        both_in_confusable
+        and (calibrated_cnn_conf >= 0.45)
+        and (calibrated_cnn_conf >= yolo_conf * 0.70)
+    )
+    cross_domain_veto = (
+        (not both_in_confusable)
+        and (calibrated_cnn_conf >= 0.85)
+        and (yolo_conf < 0.55)
+    )
 
-    # Cho phép CNN sửa nhãn mượt mà nếu cùng nằm trong nhóm dễ nhầm
-    valid_internal_refinement = both_in_confusable and (calibrated_cnn_conf >= 0.45) and (
-                calibrated_cnn_conf >= yolo_conf * 0.70)
-
-    # Kịch bản B: CNN đòi đổi sang một món KHÔNG liên quan (Cross-domain Veto)
-    # Ví dụ: YOLO đoán Cơm gà Hội An, CNN đòi đổi thành Bánh xèo
-    # Ép điều kiện cực gắt: CNN phải > 0.85 VÀ YOLO phải rất yếu (< 0.55)
-    cross_domain_veto = (not both_in_confusable) and (calibrated_cnn_conf >= 0.85) and (yolo_conf < 0.55)
-
-    # Thực thi lật kèo nếu thỏa mãn 1 trong 2 kịch bản an toàn
     if valid_internal_refinement or cross_domain_veto:
         final_conf = (0.65 * calibrated_cnn_conf) + (0.35 * yolo_conf)
-        return cnn_cls_id, min(0.995, final_conf), "ResNet50_CBAM(Refined)"
+        return cnn_cls_id, min(0.995, final_conf), f"{cnn_tag}(Refined)"
 
-    # TRƯỜNG HỢP 3: CNN khác biệt nhưng không đủ bằng chứng vững chắc -> Từ chối lật kèo, tin YOLO
-    # Điều chỉnh lại độ tự tin của YOLO bị giảm nhẹ do CNN không đồng tình
     adjusted_yolo_conf = (0.80 * yolo_conf) + (0.20 * min(1.0, cnn_prob_for_yolo_cls))
-    return yolo_cls_id, adjusted_yolo_conf, "YOLO11(Retained)"
+    return yolo_cls_id, adjusted_yolo_conf, f"{yolo_tag}(Retained)"
 
 
 # ==============================================================================
 # 5. HÀM XỬ LÝ CHÍNH ĐƯỢC GỌI TỪ API ENDPOINT `/predict`
 # ==============================================================================
-def process_image_and_predict(file_bytes: bytes) -> dict:
+def _compute_iou(box_a: List[float], box_b: List[float]) -> float:
+    """Tính IoU giữa 2 bounding box dạng [x1, y1, x2, y2]."""
+    ix1 = max(box_a[0], box_b[0])
+    iy1 = max(box_a[1], box_b[1])
+    ix2 = min(box_a[2], box_b[2])
+    iy2 = min(box_a[3], box_b[3])
+    inter_w = max(0.0, ix2 - ix1)
+    inter_h = max(0.0, iy2 - iy1)
+    inter_area = inter_w * inter_h
+    if inter_area <= 0.0:
+        return 0.0
+    area_a = max(0.0, box_a[2] - box_a[0]) * max(0.0, box_a[3] - box_a[1])
+    area_b = max(0.0, box_b[2] - box_b[0]) * max(0.0, box_b[3] - box_b[1])
+    union = area_a + area_b - inter_area
+    return inter_area / union if union > 0.0 else 0.0
+
+
+def _spatial_nms_filter(
+    candidates: List[Dict[str, Any]], iou_threshold: float = SPATIAL_DEDUP_IOU
+) -> List[Dict[str, Any]]:
     """
-    Thực thi pipeline nhận diện món ăn 2 giai đoạn (YOLO11 + ResNet50_CBAM)
-    và trả về JSON đúng chuẩn cấu trúc của Frontend.
+    Giữ lại TẤT CẢ các đối tượng tách biệt (kể cả trùng tên món),
+    chỉ loại bỏ khung có xác suất thấp hơn khi chồng khít lên cùng 1 đĩa (IoU > iou_threshold).
     """
+    sorted_cands = sorted(candidates, key=lambda x: x["conf_raw"], reverse=True)
+    kept: List[Dict[str, Any]] = []
+    for cand in sorted_cands:
+        if any(_compute_iou(cand["xyxy"], prev["xyxy"]) > iou_threshold for prev in kept):
+            continue
+        kept.append(cand)
+    return kept
+
+
+def process_image_and_predict(
+    file_bytes: bytes,
+    yolo_model_id: Optional[str] = None,
+    cnn_model_id: Optional[str] = None,
+) -> dict:
+    yolo_id, yolo_spec, active_yolo = get_yolo_model(yolo_model_id)
+    cnn_id, cnn_spec, active_cnn = get_cnn_model(cnn_model_id)
+
     t_start = time.perf_counter()
 
-    # 1. Đọc ảnh & tự động xoay đúng chiều EXIF
     try:
         original_image = Image.open(io.BytesIO(file_bytes))
         original_image = ImageOps.exif_transpose(original_image).convert("RGB")
@@ -330,8 +539,10 @@ def process_image_and_predict(file_bytes: bytes) -> dict:
     except Exception:
         raise ValueError("Không thể đọc được file ảnh. Vui lòng thử lại.")
 
-    # 2. GIAI ĐOẠN 1: Chạy YOLO11 với ngưỡng đề xuất (Proposal Threshold = 0.25)
-    results = yolo_model.predict(
+    yolo_tag = yolo_spec["short_label"]
+    cnn_tag = cnn_spec["short_label"]
+
+    results = active_yolo.predict(
         source=original_image,
         conf=YOLO_PROPOSAL_CONF,
         iou=YOLO_IOU_THRESHOLD,
@@ -339,15 +550,14 @@ def process_image_and_predict(file_bytes: bytes) -> dict:
     )
     res = results[0]
 
-    # Thu thập danh sách các Bounding Box từ YOLO
-    proposals = []
-    crops_for_cnn = []
-    proposal_indices_for_cnn = []
+    proposals: List[Dict[str, Any]] = []
+    crops_for_cnn: List[torch.Tensor] = []
+    proposal_indices_for_cnn: List[int] = []
 
     for box in res.boxes:
         conf_yolo = float(box.conf[0])
         cls_yolo = int(box.cls[0])
-        xyxy = box.xyxy[0].tolist()  # [x1, y1, x2, y2]
+        xyxy = box.xyxy[0].tolist()
 
         x1, y1, x2, y2 = xyxy
         box_w = max(0.0, x2 - x1)
@@ -359,22 +569,20 @@ def process_image_and_predict(file_bytes: bytes) -> dict:
             "final_cls_id": cls_yolo,
             "final_conf_raw": conf_yolo,
             "xyxy": xyxy,
-            "source_model": "YOLO11(FastPath)",
+            "source_model": f"{yolo_tag}(FastPath)" if active_cnn is not None else f"{yolo_tag}(Only)",
         }
         prop_idx = len(proposals)
         proposals.append(item)
 
-        # Kiểm tra điều kiện định tuyến sang CNN
-        if should_trigger_cnn(cls_yolo, conf_yolo, box_w, box_h):
+        if should_trigger_cnn(cls_yolo, conf_yolo, box_w, box_h, cnn_enabled=(active_cnn is not None)):
             cropped_img = crop_with_context_padding(original_image, xyxy, img_width, img_height)
             crops_for_cnn.append(cnn_eval_transform(cropped_img))
             proposal_indices_for_cnn.append(prop_idx)
 
-    # 3. GIAI ĐOẠN 2: Chạy Batched CNN Inference (chỉ chạy 1 lần cho tất cả các box cần thẩm định)
-    if crops_for_cnn and cnn_model is not None:
+    if crops_for_cnn and active_cnn is not None:
         batch_tensor = torch.stack(crops_for_cnn, dim=0).to(DEVICE)
         with torch.inference_mode():
-            logits = cnn_model(batch_tensor)
+            logits = active_cnn(batch_tensor)
             probs_batch = F.softmax(logits, dim=1).cpu()
 
         for batch_i, prop_idx in enumerate(proposal_indices_for_cnn):
@@ -383,42 +591,52 @@ def process_image_and_predict(file_bytes: bytes) -> dict:
                 yolo_cls_id=prop["yolo_cls_id"],
                 yolo_conf=prop["yolo_conf"],
                 cnn_probs=probs_batch[batch_i],
+                use_label_smoothing_cal=bool(cnn_spec["use_label_smoothing_cal"]),
+                yolo_tag=yolo_tag,
+                cnn_tag=cnn_tag,
             )
             prop["final_cls_id"] = final_cid
             prop["final_conf_raw"] = final_conf
             prop["source_model"] = src_tag
 
-    # 4. GIAI ĐOẠN 3: Lọc theo ngưỡng hiển thị cuối cùng (>= 0.35) & Lọc trùng món (Deduplication)
-    best_per_class: Dict[str, dict] = {}
-
+    # Giữ TẤT CẢ các đối tượng đạt ngưỡng >= 35% (KHÔNG lọc trùng theo lớp),
+    # chỉ khử trùng không gian nếu 2 khung đè khít lên cùng 1 đĩa (IoU > 0.70)
+    valid_objects: List[Dict[str, Any]] = []
     for prop in proposals:
         conf_final = prop["final_conf_raw"]
         if conf_final < FINAL_CONF_THRESHOLD:
             continue
 
         cls_id = prop["final_cls_id"]
-        cls_name = yolo_model.names[cls_id]
+        cls_name = active_yolo.names[cls_id]
+        valid_objects.append({
+            "class_id": cls_id,
+            "class_name": cls_name,
+            "conf_raw": conf_final,
+            "confidence": round(conf_final * 100, 2),
+            "xyxy": prop["xyxy"],
+            "source_model": prop["source_model"],
+        })
 
-        if cls_name not in best_per_class or conf_final > best_per_class[cls_name]["conf_raw"]:
-            best_per_class[cls_name] = {
-                "class_id": cls_id,
-                "class_name": cls_name,
-                "conf_raw": conf_final,
-                "confidence": round(conf_final * 100, 2),
-                "xyxy": prop["xyxy"],
-                "source_model": prop["source_model"],
-            }
+    sorted_items = _spatial_nms_filter(valid_objects, iou_threshold=SPATIAL_DEDUP_IOU)
 
     elapsed_ms = round((time.perf_counter() - t_start) * 1000, 2)
+    models_used = {
+        "yolo": yolo_id,
+        "yolo_label": yolo_spec["short_label"],
+        "cnn": cnn_id,
+        "cnn_label": cnn_spec["short_label"],
+    }
 
-    # 5. Nếu không có món nào đạt ngưỡng >= 35% -> Yêu cầu chụp lại
-    if not best_per_class:
+    if not sorted_items:
         response = {
             "success": False,
             "require_retake": True,
             "message": "Không nhận diện rõ món ăn (độ chính xác dưới 35%). Vui lòng chụp lại ảnh gần và rõ nét hơn!",
             "image_size": {"width": img_width, "height": img_height},
             "inference_time_ms": elapsed_ms,
+            "inference_ms": elapsed_ms,
+            "models_used": models_used,
             "cnn_triggered_boxes": len(crops_for_cnn),
             "total_dishes": 0,
             "dishes": [],
@@ -426,26 +644,26 @@ def process_image_and_predict(file_bytes: bytes) -> dict:
         logger.info("AI prediction response:\n%s", json.dumps(response, ensure_ascii=False, indent=2))
         return response
 
-    # 6. Sắp xếp theo % giảm dần, gán mã màu và tính tọa độ trả về cho Frontend
-    sorted_items = sorted(best_per_class.values(), key=lambda x: x["conf_raw"], reverse=True)
     dishes_output = []
+    class_color_map: Dict[int, str] = {}
 
-    for idx, item in enumerate(sorted_items, start=1):
+    for obj_idx, item in enumerate(sorted_items):
         x1, y1, x2, y2 = item["xyxy"]
-
-        # Giới hạn tọa độ trong khung ảnh
         x1, y1 = max(0.0, x1), max(0.0, y1)
         x2, y2 = min(float(img_width), x2), min(float(img_height), y2)
-
-        color = COLOR_PALETTE[(idx - 1) % len(COLOR_PALETTE)]
+        cid = item["class_id"]
+        if cid not in class_color_map:
+            class_color_map[cid] = COLOR_PALETTE[len(class_color_map) % len(COLOR_PALETTE)]
+        color = class_color_map[cid]
 
         dishes_output.append({
-            "order": idx,
+            "id": obj_idx,
+            "order": obj_idx + 1,
             "class_id": item["class_id"],
             "class_name": item["class_name"],
             "confidence": item["confidence"],
             "color": color,
-            "source_model": item["source_model"],  # Giúp bạn theo dõi box nào do YOLO hay CNN quyết định
+            "source_model": item["source_model"],
             "bbox": [round(x1, 1), round(y1, 1), round(x2, 1), round(y2, 1)],
             "box_percent": {
                 "left": round((x1 / img_width) * 100, 2),
@@ -461,6 +679,8 @@ def process_image_and_predict(file_bytes: bytes) -> dict:
         "message": f"Nhận diện thành công {len(dishes_output)} món ăn.",
         "image_size": {"width": img_width, "height": img_height},
         "inference_time_ms": elapsed_ms,
+        "inference_ms": elapsed_ms,
+        "models_used": models_used,
         "cnn_triggered_boxes": len(crops_for_cnn),
         "total_dishes": len(dishes_output),
         "dishes": dishes_output,

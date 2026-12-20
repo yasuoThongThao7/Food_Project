@@ -1,6 +1,6 @@
 import { request, queryString } from './http';
 import type {
-  AdminStats, AdminUser, Article, ArticleInput, AuthResult, FavoriteList, Food, FoodDetail,
+  AdminStats, AdminUser, AiModelsResponse, Article, ArticleInput, AuthResult, FavoriteList, Food, FoodDetail,
   FoodInput, HealthStatus, Itinerary, PageResult, Restaurant, RestaurantDetail, RestaurantInput, Review,
   PredictionResult, SearchHistory, User
 } from './types';
@@ -21,9 +21,18 @@ export async function getMe(): Promise<User> {
   return (await request<User>('GET /auth/me')).data;
 }
 
-export async function predictImage(image: Blob): Promise<PredictionResult> {
+export async function getAiModels(): Promise<AiModelsResponse> {
+  return (await request<AiModelsResponse>('GET /models')).data;
+}
+
+export async function predictImage(
+  image: Blob,
+  options?: { yoloModel?: string; cnnModel?: string }
+): Promise<PredictionResult> {
   const body = new FormData();
   body.append('file', image, 'food-prediction.jpg');
+  if (options?.yoloModel) body.append('yolo_model', options.yoloModel);
+  if (options?.cnnModel) body.append('cnn_model', options.cnnModel);
   return (await request<PredictionResult>(
     'POST /predict',
     { method: 'POST', body, signal: AbortSignal.timeout(90_000) },

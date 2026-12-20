@@ -98,6 +98,7 @@ export interface Article {
 }
 
 export interface PredictionDish {
+  id?: number;
   order: number;
   class_id: number;
   class_name: string;
@@ -108,12 +109,34 @@ export interface PredictionDish {
   box_percent: { left: number; top: number; width: number; height: number };
 }
 
+export interface AiModelOption {
+  id: string;
+  label: string;
+  short_label: string;
+  is_default: boolean;
+  use_label_smoothing_cal?: boolean;
+}
+
+export interface AiModelsResponse {
+  yolo_models: AiModelOption[];
+  cnn_models: AiModelOption[];
+  defaults: { yolo: string; cnn: string };
+  device: string;
+}
+
 export interface PredictionResult {
   success: boolean;
   require_retake: boolean;
   message: string;
   image_size: { width: number; height: number };
   inference_time_ms: number;
+  inference_ms?: number;
+  models_used?: {
+    yolo: string;
+    yolo_label: string;
+    cnn: string;
+    cnn_label: string;
+  };
   cnn_triggered_boxes: number;
   total_dishes: number;
   dishes: PredictionDish[];

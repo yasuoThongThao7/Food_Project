@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import ReactMarkdown from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
 import {
-  getArticles, getArticle, getFavorites, getFood, getFoods, getRestaurant, getRestaurants,
+  getAiModels, getArticles, getArticle, getFavorites, getFood, getFoods, getRestaurant, getRestaurants,
   getReviews, removeFavorite, addFavorite, saveReview, predictImage, getSearchHistory, clearSearchHistory
 } from '../api/endpoints';
 import { ApiError } from '../api/http';
@@ -26,6 +26,8 @@ function normalizeAiLabel(label: string): string {
 }
 
 export function HomePage() {
+  const navigate = useNavigate();
+  const [heroQuery, setHeroQuery] = useState('');
   const foods = useQuery({ queryKey: queryKeys.foods({ page: 1 }), queryFn: () => getFoods({ page: 1, limit: 8 }) });
   const restaurants = useQuery({ queryKey: queryKeys.restaurants({ sort: 'rating', page: 1 }), queryFn: () => getRestaurants({ sort: 'rating', page: 1, limit: 6 }) });
   const articles = useQuery({ queryKey: queryKeys.articles(1), queryFn: () => getArticles({ page: 1, limit: 4 }) });
@@ -83,7 +85,41 @@ export function HomePage() {
           <path d="M224 178c32-18 69-18 101 0M271 176c18-38 63-38 81 0M300 138c-4-16 1-29 13-39M313 99c12-9 24-7 32 5M345 104c13-8 25-5 34 7M379 111c11-5 21 0 27 8" fill="none" />
         </svg>
       </div>
-      <div className="hero-copy"><span className="eyebrow">CẨM NANG ẨM THỰC ĐÀ NẴNG</span><h1>Hai, ba điểm dừng —<br /><em>một ngày trọn vị.</em></h1><p>Chọn quán và món phù hợp để tạo lộ trình ngon quanh Đà Nẵng.</p><div className="hero-actions"><Link className="button primary" to="/itinerary">Tạo lộ trình <span>→</span></Link><Link className="button home-search-button" to="/search">Tìm món bằng ảnh</Link></div></div>
+      <div className="hero-copy">
+        <span className="eyebrow">CẨM NANG ẨM THỰC ĐÀ NẴNG</span>
+        <h1>Hai, ba điểm dừng —<br /><em>một ngày trọn vị.</em></h1>
+        <p>Tìm nhanh đặc sản Đà Nẵng bằng tên hoặc tải ảnh món ăn lên để AI nhận diện và gợi ý quán ngon quanh bạn.</p>
+        <form
+          className="home-quick-search"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const q = heroQuery.trim();
+            navigate(q ? `/foods?q=${encodeURIComponent(q)}` : '/foods');
+          }}
+        >
+          <span className="home-quick-search-icon" aria-hidden="true">⌕</span>
+          <input
+            type="text"
+            value={heroQuery}
+            onChange={(event) => setHeroQuery(event.target.value)}
+            placeholder="Tìm mì Quảng, bánh tráng cuốn thịt heo, kem bơ..."
+            aria-label="Tìm món ăn Đà Nẵng"
+          />
+          <Link
+            to="/search"
+            className="home-quick-camera"
+            title="Tìm món bằng hình ảnh (AI)"
+            aria-label="Tìm món bằng hình ảnh"
+          >
+            <span aria-hidden="true">📷</span>
+            <span>Tìm bằng ảnh</span>
+          </Link>
+        </form>
+        <div className="hero-actions">
+          <Link className="button primary home-ai-cta" to="/search">📷 Nhận diện món ăn qua ảnh</Link>
+          <Link className="button home-search-button" to="/itinerary">Tạo lộ trình <span>→</span></Link>
+        </div>
+      </div>
       <div className="hero-visual home-hero-gallery" aria-label="Hình ảnh ẩm thực nổi bật">
         <div className="home-carousel">
           {heroSlides.map((slide, index) => <img key={slide.src} className={index === heroSlide ? 'home-carousel-slide active' : 'home-carousel-slide'} src={slide.src} alt={slide.alt} />)}
@@ -166,41 +202,164 @@ async function resizeImage(file: File): Promise<Blob> {
 export function SearchPage() {
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState('');
+  const [imgOrientation, setImgOrientation] = useState<'landscape' | 'portrait' | 'square'>('square');
   const [fileError, setFileError] = useState('');
-  const [selected, setSelected] = useState<number | null>(null);
+  const [pasteNotice, setPasteNotice] = useState('');
+  const [selectedClassKey, setSelectedClassKey] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [devOpen, setDevOpen] = useState(false);
+  const [selectedYolo, setSelectedYolo] = useState('');
+  const [selectedCnn, setSelectedCnn] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+
+  const aiModels = useQuery({
+    queryKey: queryKeys.aiModels,
+    queryFn: getAiModels,
+    staleTime: 5 * 60_000
+  });
+
+  useEffect(() => {
+    if (aiModels.data) {
+      setSelectedYolo((curr) => curr || aiModels.data.defaults.yolo);
+      setSelectedCnn((curr) => curr || aiModels.data.defaults.cnn);
+    }
+  }, [aiModels.data]);
+
   const history = useQuery({ queryKey: queryKeys.history, queryFn: getSearchHistory, enabled: Boolean(localStorage.getItem('dnfg_token')) });
   const favorites = useQuery({ queryKey: queryKeys.favorites, queryFn: getFavorites, enabled: Boolean(localStorage.getItem('dnfg_token')) });
   const clearHistory = useMutation({
     mutationFn: clearSearchHistory,
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: queryKeys.history })
   });
+
   const search = useMutation({
-    mutationFn: async (image: File) => predictImage(await resizeImage(image)),
-    onSuccess: (result) => {
-      setSelected(result.dishes[0]?.order ?? null);
+    mutationFn: async (image: File) =>
+      predictImage(await resizeImage(image), {
+        yoloModel: selectedYolo || undefined,
+        cnnModel: selectedCnn || undefined
+      }),
+    onSuccess: () => {
+      setSelectedClassKey(null);
       void queryClient.invalidateQueries({ queryKey: queryKeys.history });
     }
   });
-  const detectedLabels = search.data?.dishes.map((dish) => dish.class_name) ?? [];
+
+  const detectedLabels = useMemo(
+    () => Array.from(new Set(search.data?.dishes.map((dish) => dish.class_name) ?? [])),
+    [search.data]
+  );
   const foodCatalog = useQuery({
     queryKey: queryKeys.predictionFoods(detectedLabels),
     queryFn: () => getFoods({ page: 1, limit: 50 }),
     enabled: Boolean(search.data?.success && detectedLabels.length)
   });
-  const chosen = search.data?.dishes.find((dish) => dish.order === selected);
-  const chosenFood = chosen && foodCatalog.data?.items.find((food) => normalizeAiLabel(food.aiLabel) === normalizeAiLabel(chosen.class_name));
-  const chosenFoodDetail = useQuery({
-    queryKey: queryKeys.food(chosenFood?.id ?? 0),
-    queryFn: () => {
-      if (!chosenFood) throw new Error('Không tìm thấy món ăn trong danh mục.');
-      return getFood(chosenFood.id);
-    },
-    enabled: Boolean(chosenFood)
+
+  const matchedDishPairs = useMemo(() => {
+    const dishes = search.data?.dishes ?? [];
+    const items = foodCatalog.data?.items ?? [];
+    return dishes.map((dish, idx) => {
+      const classKey = normalizeAiLabel(dish.class_name);
+      const food = items.find((item) => normalizeAiLabel(item.aiLabel) === classKey) ?? null;
+      return {
+        instanceId: dish.id ?? idx,
+        classKey,
+        displayName: food?.name ?? dish.class_name.replaceAll('_', ' '),
+        dish,
+        food
+      };
+    });
+  }, [search.data, foodCatalog.data]);
+
+  const groupedDishes = useMemo(() => {
+    const groups = new Map<string, {
+      classKey: string;
+      className: string;
+      displayName: string;
+      color: string;
+      food: Food | null;
+      count: number;
+      confidences: number[];
+      sourceModels: string[];
+      items: typeof matchedDishPairs;
+    }>();
+
+    for (const pair of matchedDishPairs) {
+      const existing = groups.get(pair.classKey);
+      if (existing) {
+        existing.count += 1;
+        existing.confidences.push(pair.dish.confidence);
+        if (!existing.sourceModels.includes(pair.dish.source_model)) {
+          existing.sourceModels.push(pair.dish.source_model);
+        }
+        existing.items.push(pair);
+      } else {
+        groups.set(pair.classKey, {
+          classKey: pair.classKey,
+          className: pair.dish.class_name,
+          displayName: pair.displayName,
+          color: pair.dish.color,
+          food: pair.food,
+          count: 1,
+          confidences: [pair.dish.confidence],
+          sourceModels: [pair.dish.source_model],
+          items: [pair]
+        });
+      }
+    }
+
+    return Array.from(groups.values()).map((group) => ({
+      ...group,
+      confidences: [...group.confidences].sort((a, b) => b - a)
+    }));
+  }, [matchedDishPairs]);
+
+  const matchedFoodIds = useMemo(
+    () => Array.from(new Set(groupedDishes.map((group) => group.food?.id).filter((id): id is number => Boolean(id)))),
+    [groupedDishes]
+  );
+
+  const foodDetailQueries = useQueries({
+    queries: matchedFoodIds.map((id) => ({
+      queryKey: queryKeys.food(id),
+      queryFn: () => getFood(id),
+      enabled: Boolean(search.data?.success)
+    }))
   });
+
+  const foodDetailById = useMemo(() => {
+    const map = new Map<number, Awaited<ReturnType<typeof getFood>>>();
+    matchedFoodIds.forEach((id, idx) => {
+      const data = foodDetailQueries[idx]?.data;
+      if (data) map.set(id, data);
+    });
+    return map;
+  }, [matchedFoodIds, foodDetailQueries]);
+
+  const detailsLoading = foodDetailQueries.some((q) => q.isLoading);
+  const detailsError = foodDetailQueries.find((q) => q.error)?.error ?? null;
+
+  const activeGroup = selectedClassKey === null
+    ? null
+    : groupedDishes.find((group) => group.classKey === selectedClassKey) ?? null;
+
+  const displayedRestaurants = useMemo(() => {
+    if (activeGroup) {
+      if (!activeGroup.food) return [];
+      return foodDetailById.get(activeGroup.food.id)?.restaurants ?? [];
+    }
+    const seen = new Map<number, Restaurant>();
+    for (const group of groupedDishes) {
+      if (!group.food) continue;
+      const detail = foodDetailById.get(group.food.id);
+      for (const restaurant of detail?.restaurants ?? []) {
+        if (!seen.has(restaurant.id)) seen.set(restaurant.id, restaurant);
+      }
+    }
+    return Array.from(seen.values());
+  }, [activeGroup, groupedDishes, foodDetailById]);
+
   const savedIds = new Set(favorites.data?.restaurants.map((restaurant) => restaurant.id) ?? []);
   const favoriteMutation = useMutation({
     mutationFn: (restaurant: Restaurant) => savedIds.has(restaurant.id)
@@ -208,53 +367,452 @@ export function SearchPage() {
       : addFavorite({ targetType: 'RESTAURANT', targetId: restaurant.id }),
     onSuccess: () => { void queryClient.invalidateQueries({ queryKey: queryKeys.favorites }); }
   });
+
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
-  const setImage = (image: File | undefined) => {
+
+  const setImage = (image: File | undefined, fromPaste = false) => {
     if (!image) return;
     if (!image.type.startsWith('image/')) { setFileError('Vui lòng chọn tệp hình ảnh.'); return; }
     if (image.size > 10 * 1024 * 1024) { setFileError('Ảnh phải có dung lượng tối đa 10 MB.'); return; }
     setFileError('');
     setFile(image);
     setPreview(URL.createObjectURL(image));
+    setImgOrientation('square');
+    setSelectedClassKey(null);
     search.reset();
+    if (fromPaste) {
+      setPasteNotice('📋 Đã dán ảnh từ Clipboard!');
+      window.setTimeout(() => setPasteNotice(''), 3000);
+    }
   };
+
+  useEffect(() => {
+    const handlePaste = (event: ClipboardEvent) => {
+      const items = event.clipboardData?.items;
+      if (!items) return;
+      for (const item of Array.from(items)) {
+        if (item.type.startsWith('image/')) {
+          const pasted = item.getAsFile();
+          if (pasted) {
+            event.preventDefault();
+            setImage(pasted, true);
+            break;
+          }
+        }
+      }
+    };
+    window.addEventListener('paste', handlePaste);
+    return () => window.removeEventListener('paste', handlePaste);
+  });
+
   const onDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     setDragging(false);
     setImage(event.dataTransfer.files[0]);
   };
 
+  const activeYoloOption = aiModels.data?.yolo_models.find((m) => m.id === selectedYolo);
+  const activeCnnOption = aiModels.data?.cnn_models.find((m) => m.id === selectedCnn);
+  const currentLatencyMs = search.data?.inference_ms ?? search.data?.inference_time_ms;
+  const totalDetections = search.data?.dishes.length ?? 0;
+  const uniqueDishCount = groupedDishes.length;
+  const toggleClassSelection = (classKey: string) => {
+    setSelectedClassKey((curr) => (curr === classKey ? null : classKey));
+  };
+
   return <div className="content-page ai-search-page">
     <section className="ai-search-hero">
-      <div className="ai-search-hero-copy"><span className="catalog-kicker">TÌM MÓN BẰNG HÌNH ẢNH</span><h1>Món này tên gì nhỉ?</h1><p>Tải ảnh món ăn lên để nhận diện hương vị và tìm quán phù hợp.</p></div>
-      <div className="ai-search-hero-art" aria-hidden="true"><span>⌕</span><i /><b /></div>
-    </section>
-    <div className="search-layout ai-search-layout">
-      <div className="search-main">
-        <div className={`upload-box ai-upload-box ${dragging ? 'dragging' : ''}`} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={onDrop}>
-          {preview ? <div className="upload-preview"><div className="prediction-image"><img src={preview} alt="Ảnh món ăn đã chọn" />{search.data?.dishes.map((dish) => <div key={dish.order} className="prediction-box" style={{ left: `${dish.box_percent.left}%`, top: `${dish.box_percent.top}%`, width: `${dish.box_percent.width}%`, height: `${dish.box_percent.height}%`, borderColor: dish.color }}><span style={{ backgroundColor: dish.color }}>{dish.class_name} · {dish.confidence}%</span></div>)}</div><button className="remove-image" onClick={() => { setPreview(''); setFile(null); search.reset(); }}>Đổi ảnh</button></div> : <><div className="upload-icon">⌕</div><h2>Thả ảnh món ăn vào đây</h2><p>Hoặc tải ảnh rõ nét từ thiết bị của bạn</p><div className="upload-buttons"><button className="button primary" onClick={() => { if (inputRef.current) { inputRef.current.removeAttribute('capture'); inputRef.current.click(); } }}>Chọn ảnh</button><button className="button" onClick={() => { if (inputRef.current) { inputRef.current.setAttribute('capture', 'environment'); inputRef.current.click(); } }}>Chụp ảnh</button></div><span className="upload-caption">JPG, PNG hoặc WebP · tối đa 10 MB</span></>}
-          <input ref={inputRef} className="sr-only" type="file" accept="image/*" aria-label="Chọn hoặc chụp ảnh món ăn" onChange={(event) => setImage(event.target.files?.[0])} />
-        </div>
-        {fileError && <p className="form-error" role="alert">{fileError}</p>}
-        {file && <button className="button primary search-submit" disabled={search.isPending} onClick={() => search.mutate(file)}>{search.isPending ? 'Đang nhận diện món ăn...' : 'Tìm món ăn ✦'}</button>}
-        {search.isPending && <div className="ai-progress"><div className="spinner" /><span>Đang tìm hương vị trong ảnh của bạn...</span></div>}
-        {search.error && <div role="alert" className="inline-state error-state"><p>{search.error instanceof ApiError && search.error.code === 'AI_UNAVAILABLE' ? 'AI đang bận, thử lại nhé.' : search.error.message}</p><button className="button small" onClick={() => file && search.mutate(file)}>Thử lại</button></div>}
-        {favoriteMutation.error && <p className="form-error" role="alert">{favoriteMutation.error.message}</p>}
-        {search.data && <section className="results-section"><div className="result-heading"><div><span className="eyebrow">Kết quả nhận diện</span><h2>{search.data.message}</h2></div></div>
-          {!search.data.success || search.data.require_retake ? <div className="inline-state"><span className="state-icon">🧐</span><h3>Chưa nhận ra món ăn này</h3><p>{search.data.message}</p></div> : <>
-            <div className="detected-chips">{search.data.dishes.map((dish) => {
-              const food = foodCatalog.data?.items.find((item) => normalizeAiLabel(item.aiLabel) === normalizeAiLabel(dish.class_name));
-              return <button key={dish.order} className={selected === dish.order ? 'detected-chip active' : 'detected-chip'} onClick={() => setSelected(dish.order)}><span>{food?.name ?? dish.class_name.replaceAll('_', ' ')}</span><small>{dish.confidence}%</small></button>;
-            })}</div>
-            {foodCatalog.data && search.data.dishes.some((dish) => !foodCatalog.data?.items.some((food) => normalizeAiLabel(food.aiLabel) === normalizeAiLabel(dish.class_name))) && <p className="unmatched-note">Một số món AI nhận diện chưa có trong danh mục món ăn.</p>}
-            {chosen && <div className="instant-results"><div className="result-heading"><div><span className="eyebrow">Kết quả nhận diện</span><h2>{chosenFood?.name ?? chosen.class_name.replaceAll('_', ' ')}</h2></div>{chosenFood && <Link className="text-link" to={`/restaurants?foodId=${chosenFood.id}`}>Xem tất cả quán →</Link>}</div>
-              {foodCatalog.isLoading || chosenFoodDetail.isLoading ? <div className="ai-progress"><div className="spinner" /><span>Đang tìm quán bán món này...</span></div> : foodCatalog.error ? <p className="form-error" role="alert">{foodCatalog.error.message}</p> : chosenFoodDetail.error ? <p className="form-error" role="alert">{chosenFoodDetail.error.message}</p> : chosenFoodDetail.data?.restaurants.length ? <div className="restaurant-grid">{chosenFoodDetail.data.restaurants.map((restaurant) => <RestaurantCard key={restaurant.id} restaurant={restaurant} favorite={savedIds.has(restaurant.id)} onFavorite={(item) => { if (!localStorage.getItem('dnfg_token')) { navigate('/login'); return; } favoriteMutation.mutate(item); }} />)}</div> : <div className="inline-state"><p>{chosenFood ? 'Chưa tìm thấy quán phù hợp với món này.' : 'Món AI nhận diện chưa có trong danh mục.'}</p></div>}
-            </div>}
-          </>}
-        </section>}
+      <div className="ai-search-hero-copy">
+        <span className="catalog-kicker">TÌM MÓN BẰNG HÌNH ẢNH</span>
+        <h1>Món này tên gì nhỉ?</h1>
+        <p>Tải ảnh, kéo thả hoặc nhấn Ctrl+V / Cmd+V để dán ảnh — AI sẽ nhận diện toàn bộ các món trong ảnh và gợi ý quán ngon tại Đà Nẵng.</p>
       </div>
-      <aside className="history-panel"><div className="history-title"><h2>Lịch sử tìm kiếm</h2><span>⏱</span></div>{localStorage.getItem('dnfg_token') ? <><button className="text-button history-clear" disabled={clearHistory.isPending || !history.data?.length} onClick={() => clearHistory.mutate()}>Xóa lịch sử</button>{clearHistory.error && <p className="form-error" role="alert">{clearHistory.error.message}</p>}<DataState loading={history.isLoading} error={history.error} empty={!history.data?.length} retry={() => void history.refetch()}>{history.data?.map((entry) => <div className="history-item" key={entry.id}><span className="history-thumb">🍜</span><span><strong>{entry.foods.map((food) => food.name).join(', ') || 'Ảnh món ăn'}</strong><small>{new Date(entry.createdAt).toLocaleDateString('vi-VN')}</small></span></div>)}</DataState></> : <div className="history-login"><span>🔐</span><p>Đăng nhập để xem lại những món bạn đã tìm.</p><Link className="text-link" to="/login">Đăng nhập ngay →</Link></div>}</aside>
+      <div className="ai-search-hero-art" aria-hidden="true"><span>📷</span><i /><b /></div>
+    </section>
+
+    {/* Hàng trên: Bố cục 2 cột ngang — Trái: Ảnh vuông 480×480 sát trái | Phải: Kết quả nhận diện chiếm hết bên phải */}
+    <div className="search-top-grid">
+      <div className="search-left-col">
+        <div className="upload-card-shell">
+          <div className="dev-model-toolbar">
+            <div className="dev-model-status">
+              <span className="dev-model-badge">
+                🤖 {search.data?.models_used
+                  ? `${search.data.models_used.yolo_label} + ${search.data.models_used.cnn_label}`
+                  : `${activeYoloOption?.short_label ?? 'YOLO11n'} + ${activeCnnOption?.short_label ?? 'EfficientNet-B0 GeM'}`}
+              </span>
+              {currentLatencyMs !== undefined && (
+                <span className="dev-latency-badge">⚡ {currentLatencyMs} ms</span>
+              )}
+              {pasteNotice && <span className="paste-toast">{pasteNotice}</span>}
+            </div>
+            <button
+              type="button"
+              className={devOpen ? 'button small dev-toggle-btn active' : 'button small dev-toggle-btn'}
+              onClick={() => setDevOpen((prev) => !prev)}
+              aria-expanded={devOpen}
+            >
+              ⚙️ Dev: Chọn Model
+            </button>
+          </div>
+
+          {devOpen && (
+            <div className="dev-model-panel" role="region" aria-label="Cấu hình chọn mô hình AI">
+              <div className="dev-model-grid">
+                <label className="dev-select-field">
+                  <span>Model Detection (YOLO)</span>
+                  <select
+                    value={selectedYolo}
+                    onChange={(event) => setSelectedYolo(event.target.value)}
+                  >
+                    {(aiModels.data?.yolo_models ?? []).map((m) => (
+                      <option key={m.id} value={m.id}>{m.label}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="dev-select-field">
+                  <span>Model Classification (CNN)</span>
+                  <select
+                    value={selectedCnn}
+                    onChange={(event) => setSelectedCnn(event.target.value)}
+                  >
+                    {(aiModels.data?.cnn_models ?? []).map((m) => (
+                      <option key={m.id} value={m.id}>{m.label}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <p className="dev-model-hint">
+                Thiết bị: <strong>{aiModels.data?.device ?? 'auto'}</strong> · Cả 2 bản CNN đều hiệu chuẩn Label Smoothing (p / 0.90) và tự giải phóng model cũ khi đổi.
+              </p>
+            </div>
+          )}
+
+          {/* Vùng ảnh vuông tối đa 480×480 + bounding box bo tròn click được */}
+          <div className="upload-square-wrap">
+            <div
+              className={`upload-box ai-upload-box upload-square-box ${preview ? 'has-preview' : ''} ${dragging ? 'dragging' : ''}`}
+              onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={onDrop}
+            >
+              {preview ? (
+                <div className="upload-preview">
+                  <div className={`prediction-image orientation-${imgOrientation}`}>
+                    <img
+                      src={preview}
+                      alt="Ảnh món ăn đã chọn"
+                      onLoad={(event) => {
+                        const { naturalWidth, naturalHeight } = event.currentTarget;
+                        if (naturalWidth > naturalHeight) setImgOrientation('landscape');
+                        else if (naturalHeight > naturalWidth) setImgOrientation('portrait');
+                        else setImgOrientation('square');
+                      }}
+                    />
+                    {matchedDishPairs.map(({ instanceId, classKey, displayName, dish }) => {
+                      const isFocused = selectedClassKey === null || selectedClassKey === classKey;
+                      const isActive = selectedClassKey === classKey;
+                      const labelRight = dish.box_percent.left + dish.box_percent.width > 75 || dish.box_percent.left > 60;
+                      return (
+                        <div
+                          key={instanceId}
+                          role="button"
+                          tabIndex={0}
+                          aria-label={`Chọn món ${displayName} (${dish.confidence}%)`}
+                          aria-pressed={isActive}
+                          className={`prediction-box ${isActive ? 'prediction-box--active' : ''} ${!isFocused ? 'prediction-box--dimmed' : ''}`}
+                          style={{
+                            left: `${dish.box_percent.left}%`,
+                            top: `${dish.box_percent.top}%`,
+                            width: `${dish.box_percent.width}%`,
+                            height: `${dish.box_percent.height}%`,
+                            borderColor: dish.color,
+                            boxShadow: isActive ? `0 0 0 3px ${dish.color}55, 0 8px 20px rgba(0,0,0,0.28)` : undefined
+                          }}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            toggleClassSelection(classKey);
+                          }}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault();
+                              toggleClassSelection(classKey);
+                            }
+                          }}
+                        >
+                          <span
+                            className={`prediction-label ${labelRight ? 'prediction-label--right' : ''}`}
+                            style={{ backgroundColor: dish.color }}
+                          >
+                            {displayName} · {dish.confidence.toFixed(2)}%
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className="upload-icon">📷</div>
+                  <h2>Tải hoặc dán ảnh món ăn</h2>
+                  <p>Kéo thả, chọn ảnh từ máy hoặc nhấn Ctrl+V / Cmd+V để dán ảnh</p>
+                  <div className="upload-buttons">
+                    <button
+                      type="button"
+                      className="button primary"
+                      onClick={() => { if (inputRef.current) { inputRef.current.removeAttribute('capture'); inputRef.current.click(); } }}
+                    >
+                      Chọn ảnh từ máy
+                    </button>
+                    <button
+                      type="button"
+                      className="button"
+                      onClick={() => { if (inputRef.current) { inputRef.current.setAttribute('capture', 'environment'); inputRef.current.click(); } }}
+                    >
+                      Chụp ảnh
+                    </button>
+                  </div>
+                  <span className="upload-caption">JPG, PNG hoặc WebP · tối đa 10 MB · Hỗ trợ dán trực tiếp Ctrl+V / Cmd+V</span>
+                </>
+              )}
+              <input
+                ref={inputRef}
+                className="sr-only"
+                type="file"
+                accept="image/*"
+                aria-label="Chọn hoặc chụp ảnh món ăn"
+                onChange={(event) => setImage(event.target.files?.[0])}
+              />
+            </div>
+
+            {fileError && <p className="form-error" role="alert">{fileError}</p>}
+            {file && (
+              <div className="search-action-row">
+                <button
+                  type="button"
+                  className="button primary search-submit"
+                  disabled={search.isPending}
+                  onClick={() => search.mutate(file)}
+                >
+                  {search.isPending ? 'Đang nhận diện món ăn...' : 'Tìm món ăn ✦'}
+                </button>
+                <button
+                  type="button"
+                  className="button search-change-btn"
+                  disabled={search.isPending}
+                  onClick={() => { setPreview(''); setFile(null); setSelectedClassKey(null); search.reset(); }}
+                >
+                  ✕ Đổi ảnh
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Cột phải: Toàn bộ khối Kết quả nhận diện song song ngay bên phải khung ảnh */}
+      <div className="search-right-col">
+        <section className="results-panel-card">
+          {search.isPending ? (
+            <div className="results-waiting-state">
+              <div className="spinner" />
+              <h3>Đang phân tích hình ảnh...</h3>
+              <p>AI đang định vị và nhận diện tất cả các món ăn có trong ảnh của bạn.</p>
+            </div>
+          ) : search.error ? (
+            <div role="alert" className="inline-state error-state">
+              <p>{search.error instanceof ApiError && search.error.code === 'AI_UNAVAILABLE' ? 'AI đang bận, thử lại nhé.' : search.error.message}</p>
+              <button className="button small" onClick={() => file && search.mutate(file)}>Thử lại</button>
+            </div>
+          ) : search.data ? (
+            <>
+              <div className="result-heading result-heading--panel">
+                <div>
+                  <span className="eyebrow">
+                    KẾT QUẢ NHẬN DIỆN ({uniqueDishCount} MÓN{totalDetections > uniqueDishCount ? ` · ${totalDetections} PHẦN` : ''})
+                  </span>
+                  <h2>
+                    {search.data.success && !search.data.require_retake
+                      ? `Nhận diện thành công ${uniqueDishCount} món ăn.`
+                      : search.data.message}
+                  </h2>
+                </div>
+                {search.data.models_used && (
+                  <span className="result-meta-pill">
+                    {search.data.models_used.yolo_label} + {search.data.models_used.cnn_label} · {currentLatencyMs} ms
+                  </span>
+                )}
+              </div>
+
+              {!search.data.success || search.data.require_retake ? (
+                <div className="inline-state">
+                  <span className="state-icon">🧐</span>
+                  <h3>Chưa nhận ra món ăn này</h3>
+                  <p>{search.data.message}</p>
+                </div>
+              ) : (
+                <>
+                  <p className="results-interaction-hint">
+                    💡 Bấm trực tiếp vào từng thẻ món bên dưới hoặc bất kỳ khung màu nào trên ảnh để lọc quán ăn tương ứng.
+                  </p>
+                  <div className="detected-cards-grid">
+                    {uniqueDishCount > 1 && (
+                      <button
+                        type="button"
+                        className={selectedClassKey === null ? 'detected-dish-card detected-dish-card--all active' : 'detected-dish-card detected-dish-card--all'}
+                        onClick={() => setSelectedClassKey(null)}
+                      >
+                        <span className="detected-dish-dot" style={{ backgroundColor: '#16483d' }}>★</span>
+                        <span className="detected-dish-body">
+                          <strong>Tất cả món ({uniqueDishCount})</strong>
+                          <small>Xem tổng hợp mọi quán phù hợp</small>
+                        </span>
+                      </button>
+                    )}
+                    {groupedDishes.map((group) => {
+                      const isSelected = selectedClassKey === group.classKey;
+                      const confText = group.confidences.map((c) => `${c.toFixed(2)}%`).join(', ');
+                      return (
+                        <button
+                          type="button"
+                          key={group.classKey}
+                          className={isSelected ? 'detected-dish-card active' : 'detected-dish-card'}
+                          style={{ borderColor: isSelected ? group.color : undefined }}
+                          onClick={() => toggleClassSelection(group.classKey)}
+                        >
+                          <span
+                            className="detected-dish-dot"
+                            style={{ backgroundColor: group.color }}
+                            title={`Phát hiện ${group.count} phần`}
+                          >
+                            {group.count}
+                          </span>
+                          <span className="detected-dish-body">
+                            <strong>{group.displayName}</strong>
+                            <small className="detected-dish-conf">{confText}</small>
+                            <span className="detected-dish-source">{group.sourceModels[0]}</span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {foodCatalog.data && groupedDishes.some((group) => !group.food) && (
+                    <p className="unmatched-note">Một số món AI nhận diện chưa có trong danh mục quán ăn của hệ thống.</p>
+                  )}
+                </>
+              )}
+            </>
+          ) : (
+            <div className="results-waiting-state">
+              <span className="results-waiting-icon" aria-hidden="true">🍜</span>
+              <span className="eyebrow">KẾT QUẢ NHẬN DIỆN</span>
+              <h3>Sẵn sàng nhận diện món ăn</h3>
+              <p>
+                {file
+                  ? 'Ảnh đã sẵn sàng ở khung bên trái. Nhấn nút "Tìm món ăn ✦" để AI phân tích toàn bộ các món trong ảnh.'
+                  : 'Tải ảnh từ máy, kéo thả vào khung bên trái hoặc nhấn Ctrl+V / Cmd+V để dán ảnh trực tiếp, sau đó bấm "Tìm món ăn".'}
+              </p>
+              <div className="results-waiting-steps">
+                <span>1. Tải hoặc dán ảnh</span>
+                <span>2. Bấm Tìm món ăn</span>
+                <span>3. Chọn món để xem quán</span>
+              </div>
+            </div>
+          )}
+        </section>
+      </div>
     </div>
+
+    {favoriteMutation.error && <p className="form-error" role="alert">{favoriteMutation.error.message}</p>}
+
+    {/* Danh sách quán ăn gợi ý (hiển thị rộng rãi toàn trang ngay khi có kết quả) */}
+    {search.data?.success && !search.data.require_retake && (
+      <section className="instant-results instant-results--full">
+        <div className="result-heading">
+          <div>
+            <span className="eyebrow">GỢI Ý QUÁN ĂN TẠI ĐÀ NẴNG</span>
+            <h2>
+              {activeGroup
+                ? `Quán bán ${activeGroup.displayName}`
+                : `Quán ngon cho ${uniqueDishCount} món đã nhận diện`}
+            </h2>
+          </div>
+          {activeGroup?.food && (
+            <Link className="text-link" to={`/restaurants?foodId=${activeGroup.food.id}`}>Xem tất cả quán →</Link>
+          )}
+        </div>
+
+        {foodCatalog.isLoading || detailsLoading ? (
+          <div className="ai-progress"><div className="spinner" /><span>Đang tìm quán bán phù hợp...</span></div>
+        ) : foodCatalog.error ? (
+          <p className="form-error" role="alert">{foodCatalog.error.message}</p>
+        ) : detailsError ? (
+          <p className="form-error" role="alert">{detailsError.message}</p>
+        ) : displayedRestaurants.length ? (
+          <div className="restaurant-grid">
+            {displayedRestaurants.map((restaurant) => (
+              <RestaurantCard
+                key={restaurant.id}
+                restaurant={restaurant}
+                favorite={savedIds.has(restaurant.id)}
+                onFavorite={(item) => {
+                  if (!localStorage.getItem('dnfg_token')) { navigate('/login'); return; }
+                  favoriteMutation.mutate(item);
+                }}
+              />
+            ))}
+          </div>
+        ) : (
+          <div className="inline-state">
+            <p>{activeGroup && !activeGroup.food ? 'Món AI nhận diện chưa có trong danh mục quán ăn.' : 'Chưa tìm thấy quán phù hợp với món ăn này.'}</p>
+          </div>
+        )}
+      </section>
+    )}
+
+    {/* Khung Lịch sử tìm kiếm dạng hình chữ nhật ngang (w-full, lưới 3-4 cột) */}
+    <section className="history-panel history-panel--horizontal">
+      <div className="history-title history-title--horizontal">
+        <div className="history-title-left">
+          <span aria-hidden="true">⏱</span>
+          <h2>Lịch sử tìm kiếm</h2>
+        </div>
+        {localStorage.getItem('dnfg_token') && (
+          <button
+            className="text-button history-clear"
+            disabled={clearHistory.isPending || !history.data?.length}
+            onClick={() => clearHistory.mutate()}
+          >
+            Xóa lịch sử
+          </button>
+        )}
+      </div>
+
+      {localStorage.getItem('dnfg_token') ? (
+        <>
+          {clearHistory.error && <p className="form-error" role="alert">{clearHistory.error.message}</p>}
+          <DataState loading={history.isLoading} error={history.error} empty={!history.data?.length} retry={() => void history.refetch()}>
+            <div className="history-horizontal-grid">
+              {history.data?.map((entry) => (
+                <div className="history-card-item" key={entry.id}>
+                  <span className="history-thumb">🍜</span>
+                  <span className="history-card-text">
+                    <strong>{entry.foods.map((food) => food.name).join(', ') || 'Ảnh món ăn'}</strong>
+                    <small>{new Date(entry.createdAt).toLocaleDateString('vi-VN')}</small>
+                  </span>
+                </div>
+              ))}
+            </div>
+          </DataState>
+        </>
+      ) : (
+        <div className="history-login history-login--horizontal">
+          <span>🔐</span>
+          <p>Đăng nhập để lưu và xem lại những món bạn đã tìm kiếm bằng hình ảnh.</p>
+          <Link className="text-link" to="/login">Đăng nhập ngay →</Link>
+        </div>
+      )}
+    </section>
   </div>;
 }
 

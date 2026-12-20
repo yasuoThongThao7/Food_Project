@@ -8,7 +8,7 @@ from datetime import timedelta
 from typing import Any
 import logging
 import httpx
-from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -1352,7 +1352,11 @@ MAX_PREDICT_IMAGE_BYTES = 10 * 1024 * 1024
 _ai_lock = threading.Lock()
 
 
-def _run_prediction(image_bytes: bytes) -> dict[str, Any]:
+def _run_prediction(
+    image_bytes: bytes,
+    yolo_model: str | None = None,
+    cnn_model: str | None = None,
+) -> dict[str, Any]:
     # Nạp lười: thiếu file model thì chỉ endpoint này lỗi 503, app vẫn khởi động bình thường
     try:
         from app.services.ai_service import process_image_and_predict
@@ -1360,7 +1364,21 @@ def _run_prediction(image_bytes: bytes) -> dict[str, Any]:
         logger.error("AI service unavailable: %s", exc)
         raise ApiError(503, "AI_UNAVAILABLE", "Dịch vụ nhận diện tạm thời không khả dụng") from exc
     with _ai_lock:  # tránh nhiều luồng cùng chạy YOLO/CNN một lúc
-        return process_image_and_predict(image_bytes)
+        return process_image_and_predict(
+            image_bytes,
+            yolo_model_id=yolo_model,
+            cnn_model_id=cnn_model,
+        )
+
+
+@router.get("/models", tags=["search"], response_model=Envelope[dict[str, Any]])
+def list_ai_models() -> dict[str, Any]:
+    try:
+        from app.services.ai_service import get_available_models
+    except (FileNotFoundError, ImportError) as exc:
+        logger.error("AI service unavailable: %s", exc)
+        raise ApiError(503, "AI_UNAVAILABLE", "Dịch vụ nhận diện tạm thời không khả dụng") from exc
+    return success(get_available_models())
 
 
 def _save_prediction_image(image_bytes: bytes) -> str:
@@ -1374,6 +1392,10 @@ def _save_prediction_image(image_bytes: bytes) -> str:
 @router.post("/predict", tags=["search"], response_model=Envelope[dict[str, Any]])
 def predict_food(
     file: UploadFile = File(...),
+    yolo_model: str | None = Form(None),
+    cnn_model: str | None = Form(None),
+    yolo_model_q: str | None = Query(None, alias="yolo_model"),
+    cnn_model_q: str | None = Query(None, alias="cnn_model"),
     user: User | None = Depends(optional_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
@@ -1386,9 +1408,16 @@ def predict_food(
     if len(image_bytes) > MAX_PREDICT_IMAGE_BYTES:
         raise ApiError(400, "VALIDATION", "Ảnh phải có dung lượng tối đa 10MB")
 
+    selected_yolo = yolo_model or yolo_model_q
+    selected_cnn = cnn_model or cnn_model_q
+
     # 3. Gọi hàm xử lý AI từ service
     try:
-        result = _run_prediction(image_bytes)
+        result = _run_prediction(
+            image_bytes,
+            yolo_model=selected_yolo,
+            cnn_model=selected_cnn,
+        )
     except ValueError as exc:  # lỗi đọc ảnh từ ai_service
         raise ApiError(400, "VALIDATION", str(exc)) from exc
     except ApiError:
@@ -1397,21 +1426,21 @@ def predict_food(
         logger.exception("Prediction error")
         raise ApiError(500, "INTERNAL", "Đã có lỗi xảy ra trong quá trình nhận diện.") from exc
 
-    # 4. Đã đăng nhập và nhận diện được món -> lưu lịch sử (lỗi lưu không làm hỏng kết quả)
+    # 4. Đã đăng nhập và nhận diện được món -> lưu lịch sử (khử trùng food_id theo lớp khi có nhiều đĩa cùng món)
     if user and result.get("success"):
         image_path: str | None = None
         try:
-            names = [dish["class_name"] for dish in result["dishes"]]
+            unique_names = list(dict.fromkeys(dish["class_name"] for dish in result["dishes"]))
             food_ids = {
                 food.ai_label: food.id
                 for food in db.scalars(
-                    select(Food).where(Food.ai_label.in_(names), Food.is_active.is_(True))
+                    select(Food).where(Food.ai_label.in_(unique_names), Food.is_active.is_(True))
                 )
             }
             image_path = _save_prediction_image(image_bytes)
             history = SearchHistory(
                 user_id=user.id,
-                detected_food_ids=[food_ids[name] for name in names if name in food_ids],
+                detected_food_ids=[food_ids[name] for name in unique_names if name in food_ids],
                 image_path=image_path,
                 result_json=result,
             )
