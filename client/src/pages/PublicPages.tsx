@@ -361,6 +361,9 @@ export function SearchPage() {
   const activeYoloOption = aiModels.data?.yolo_models.find((m) => m.id === selectedYolo);
   const activeCnnOption = aiModels.data?.cnn_models.find((m) => m.id === selectedCnn);
   const currentLatencyMs = search.data?.inference_ms ?? search.data?.inference_time_ms;
+  const toggleDishSelection = (order: number) => {
+    setSelected((curr) => (curr === order && (search.data?.dishes.length ?? 0) > 1 ? 'all' : order));
+  };
 
   return <div className="content-page ai-search-page">
     <section className="ai-search-hero">
@@ -372,9 +375,9 @@ export function SearchPage() {
       <div className="ai-search-hero-art" aria-hidden="true"><span>📷</span><i /><b /></div>
     </section>
 
-    <div className="search-layout ai-search-layout">
-      <div className="search-main">
-        {/* Khung chữ nhật bo tròn ôm gọn khu vực Dev Mode + ảnh 480×480 + nút Tìm món ăn */}
+    {/* Hàng trên: Bố cục 2 cột ngang — Trái: Ảnh vuông 480×480 sát trái | Phải: Kết quả nhận diện chiếm hết bên phải */}
+    <div className="search-top-grid">
+      <div className="search-left-col">
         <div className="upload-card-shell">
           <div className="dev-model-toolbar">
             <div className="dev-model-status">
@@ -430,7 +433,7 @@ export function SearchPage() {
             </div>
           )}
 
-          {/* Vùng ảnh tối đa 480×480 căn giữa + bounding box bo tròn khớp 100% */}
+          {/* Vùng ảnh vuông tối đa 480×480 + bounding box bo tròn click được */}
           <div className="upload-square-wrap">
             <div
               className={`upload-box ai-upload-box upload-square-box ${preview ? 'has-preview' : ''} ${dragging ? 'dragging' : ''}`}
@@ -454,12 +457,17 @@ export function SearchPage() {
                     {search.data?.dishes.map((dish) => {
                       const isFocused = selected === 'all' || selected === dish.order;
                       const isActive = selected === dish.order;
-                      const labelInside = dish.box_percent.top < 10;
+                      const labelInside = dish.box_percent.top < 12;
+                      const labelRight = dish.box_percent.left > 62;
                       const matchedFood = matchedDishPairs.find((p) => p.dish.order === dish.order)?.food;
                       const displayName = matchedFood?.name ?? dish.class_name.replaceAll('_', ' ');
                       return (
                         <div
                           key={dish.order}
+                          role="button"
+                          tabIndex={0}
+                          aria-label={`Chọn món #${dish.order} ${displayName} (${dish.confidence}%)`}
+                          aria-pressed={isActive}
                           className={`prediction-box ${isActive ? 'prediction-box--active' : ''} ${!isFocused ? 'prediction-box--dimmed' : ''}`}
                           style={{
                             left: `${dish.box_percent.left}%`,
@@ -469,9 +477,19 @@ export function SearchPage() {
                             borderColor: dish.color,
                             boxShadow: isActive ? `0 0 0 3px ${dish.color}55, 0 8px 20px rgba(0,0,0,0.28)` : undefined
                           }}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            toggleDishSelection(dish.order);
+                          }}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault();
+                              toggleDishSelection(dish.order);
+                            }
+                          }}
                         >
                           <span
-                            className={labelInside ? 'prediction-label prediction-label--inside' : 'prediction-label'}
+                            className={`prediction-label ${labelInside ? 'prediction-label--inside' : ''} ${labelRight ? 'prediction-label--right' : ''}`}
                             style={{ backgroundColor: dish.color }}
                           >
                             #{dish.order} {displayName} · {dish.confidence}%
@@ -535,148 +553,199 @@ export function SearchPage() {
             )}
           </div>
         </div>
+      </div>
 
-        {search.isPending && <div className="ai-progress"><div className="spinner" /><span>Đang phân tích tất cả các món ăn trong ảnh...</span></div>}
-        {search.error && <div role="alert" className="inline-state error-state"><p>{search.error instanceof ApiError && search.error.code === 'AI_UNAVAILABLE' ? 'AI đang bận, thử lại nhé.' : search.error.message}</p><button className="button small" onClick={() => file && search.mutate(file)}>Thử lại</button></div>}
-        {favoriteMutation.error && <p className="form-error" role="alert">{favoriteMutation.error.message}</p>}
-
-        {/* Hiển thị ĐẦY ĐỦ tất cả món ăn phát hiện được (>= 35%) + lọc quán theo từng món hoặc tổng hợp */}
-        {search.data && (
-          <section className="results-section">
-            <div className="result-heading">
-              <div>
-                <span className="eyebrow">Kết quả nhận diện ({search.data.total_dishes} món)</span>
-                <h2>{search.data.message}</h2>
-              </div>
-              {search.data.models_used && (
-                <span className="result-meta-pill">
-                  {search.data.models_used.yolo_label} + {search.data.models_used.cnn_label} · {currentLatencyMs} ms
-                </span>
-              )}
+      {/* Cột phải: Toàn bộ khối Kết quả nhận diện song song ngay bên phải khung ảnh */}
+      <div className="search-right-col">
+        <section className="results-panel-card">
+          {search.isPending ? (
+            <div className="results-waiting-state">
+              <div className="spinner" />
+              <h3>Đang phân tích hình ảnh...</h3>
+              <p>AI đang định vị và nhận diện tất cả các món ăn có trong ảnh của bạn.</p>
             </div>
-
-            {!search.data.success || search.data.require_retake ? (
-              <div className="inline-state">
-                <span className="state-icon">🧐</span>
-                <h3>Chưa nhận ra món ăn này</h3>
-                <p>{search.data.message}</p>
+          ) : search.error ? (
+            <div role="alert" className="inline-state error-state">
+              <p>{search.error instanceof ApiError && search.error.code === 'AI_UNAVAILABLE' ? 'AI đang bận, thử lại nhé.' : search.error.message}</p>
+              <button className="button small" onClick={() => file && search.mutate(file)}>Thử lại</button>
+            </div>
+          ) : search.data ? (
+            <>
+              <div className="result-heading result-heading--panel">
+                <div>
+                  <span className="eyebrow">KẾT QUẢ NHẬN DIỆN ({search.data.total_dishes} MÓN)</span>
+                  <h2>{search.data.message}</h2>
+                </div>
+                {search.data.models_used && (
+                  <span className="result-meta-pill">
+                    {search.data.models_used.yolo_label} + {search.data.models_used.cnn_label} · {currentLatencyMs} ms
+                  </span>
+                )}
               </div>
-            ) : (
-              <>
-                <div className="detected-cards-grid">
-                  {search.data.dishes.length > 1 && (
-                    <button
-                      type="button"
-                      className={selected === 'all' ? 'detected-dish-card detected-dish-card--all active' : 'detected-dish-card detected-dish-card--all'}
-                      onClick={() => setSelected('all')}
-                    >
-                      <span className="detected-dish-dot" style={{ backgroundColor: '#16483d' }}>★</span>
-                      <span className="detected-dish-body">
-                        <strong>Tất cả món ({search.data.dishes.length})</strong>
-                        <small>Xem tổng hợp mọi quán phù hợp</small>
-                      </span>
-                    </button>
-                  )}
-                  {matchedDishPairs.map(({ dish, food }) => {
-                    const isSelected = selected === dish.order;
-                    return (
+
+              {!search.data.success || search.data.require_retake ? (
+                <div className="inline-state">
+                  <span className="state-icon">🧐</span>
+                  <h3>Chưa nhận ra món ăn này</h3>
+                  <p>{search.data.message}</p>
+                </div>
+              ) : (
+                <>
+                  <p className="results-interaction-hint">
+                    💡 Bấm trực tiếp vào từng thẻ món bên dưới hoặc khung màu trên ảnh để lọc quán ăn tương ứng.
+                  </p>
+                  <div className="detected-cards-grid">
+                    {search.data.dishes.length > 1 && (
                       <button
                         type="button"
-                        key={dish.order}
-                        className={isSelected ? 'detected-dish-card active' : 'detected-dish-card'}
-                        style={{ borderColor: isSelected ? dish.color : undefined }}
-                        onClick={() => setSelected(isSelected && search.data.dishes.length > 1 ? 'all' : dish.order)}
+                        className={selected === 'all' ? 'detected-dish-card detected-dish-card--all active' : 'detected-dish-card detected-dish-card--all'}
+                        onClick={() => setSelected('all')}
                       >
-                        <span className="detected-dish-dot" style={{ backgroundColor: dish.color }}>
-                          #{dish.order}
-                        </span>
+                        <span className="detected-dish-dot" style={{ backgroundColor: '#16483d' }}>★</span>
                         <span className="detected-dish-body">
-                          <strong>{food?.name ?? dish.class_name.replaceAll('_', ' ')}</strong>
-                          <small>{dish.confidence}% · {dish.source_model}</small>
+                          <strong>Tất cả món ({search.data.dishes.length})</strong>
+                          <small>Xem tổng hợp mọi quán phù hợp</small>
                         </span>
                       </button>
-                    );
-                  })}
-                </div>
-
-                {foodCatalog.data && matchedDishPairs.some((pair) => !pair.food) && (
-                  <p className="unmatched-note">Một số món AI nhận diện chưa có trong danh mục quán ăn của hệ thống.</p>
-                )}
-
-                <div className="instant-results">
-                  <div className="result-heading">
-                    <div>
-                      <span className="eyebrow">Gợi ý quán ăn tại Đà Nẵng</span>
-                      <h2>
-                        {activePair
-                          ? `Quán bán ${activePair.food?.name ?? activePair.dish.class_name.replaceAll('_', ' ')}`
-                          : `Quán ngon cho ${search.data.dishes.length} món đã nhận diện`}
-                      </h2>
-                    </div>
-                    {activePair?.food && (
-                      <Link className="text-link" to={`/restaurants?foodId=${activePair.food.id}`}>Xem tất cả quán →</Link>
                     )}
+                    {matchedDishPairs.map(({ dish, food }) => {
+                      const isSelected = selected === dish.order;
+                      return (
+                        <button
+                          type="button"
+                          key={dish.order}
+                          className={isSelected ? 'detected-dish-card active' : 'detected-dish-card'}
+                          style={{ borderColor: isSelected ? dish.color : undefined }}
+                          onClick={() => toggleDishSelection(dish.order)}
+                        >
+                          <span className="detected-dish-dot" style={{ backgroundColor: dish.color }}>
+                            #{dish.order}
+                          </span>
+                          <span className="detected-dish-body">
+                            <strong>{food?.name ?? dish.class_name.replaceAll('_', ' ')}</strong>
+                            <small>{dish.confidence}% · {dish.source_model}</small>
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
-
-                  {foodCatalog.isLoading || detailsLoading ? (
-                    <div className="ai-progress"><div className="spinner" /><span>Đang tìm quán bán phù hợp...</span></div>
-                  ) : foodCatalog.error ? (
-                    <p className="form-error" role="alert">{foodCatalog.error.message}</p>
-                  ) : detailsError ? (
-                    <p className="form-error" role="alert">{detailsError.message}</p>
-                  ) : displayedRestaurants.length ? (
-                    <div className="restaurant-grid">
-                      {displayedRestaurants.map((restaurant) => (
-                        <RestaurantCard
-                          key={restaurant.id}
-                          restaurant={restaurant}
-                          favorite={savedIds.has(restaurant.id)}
-                          onFavorite={(item) => {
-                            if (!localStorage.getItem('dnfg_token')) { navigate('/login'); return; }
-                            favoriteMutation.mutate(item);
-                          }}
-                        />
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="inline-state">
-                      <p>{activePair && !activePair.food ? 'Món AI nhận diện chưa có trong danh mục quán ăn.' : 'Chưa tìm thấy quán phù hợp với món ăn này.'}</p>
-                    </div>
+                  {foodCatalog.data && matchedDishPairs.some((pair) => !pair.food) && (
+                    <p className="unmatched-note">Một số món AI nhận diện chưa có trong danh mục quán ăn của hệ thống.</p>
                   )}
-                </div>
-              </>
-            )}
-          </section>
+                </>
+              )}
+            </>
+          ) : (
+            <div className="results-waiting-state">
+              <span className="results-waiting-icon" aria-hidden="true">🍜</span>
+              <span className="eyebrow">KẾT QUẢ NHẬN DIỆN</span>
+              <h3>Sẵn sàng nhận diện món ăn</h3>
+              <p>
+                {file
+                  ? 'Ảnh đã sẵn sàng ở khung bên trái. Nhấn nút "Tìm món ăn ✦" để AI phân tích toàn bộ các món trong ảnh.'
+                  : 'Tải ảnh từ máy, kéo thả vào khung bên trái hoặc nhấn Ctrl+V / Cmd+V để dán ảnh trực tiếp, sau đó bấm "Tìm món ăn".'}
+              </p>
+              <div className="results-waiting-steps">
+                <span>1. Tải hoặc dán ảnh</span>
+                <span>2. Bấm Tìm món ăn</span>
+                <span>3. Chọn món để xem quán</span>
+              </div>
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+
+    {favoriteMutation.error && <p className="form-error" role="alert">{favoriteMutation.error.message}</p>}
+
+    {/* Danh sách quán ăn gợi ý (hiển thị rộng rãi toàn trang ngay khi có kết quả) */}
+    {search.data?.success && !search.data.require_retake && (
+      <section className="instant-results instant-results--full">
+        <div className="result-heading">
+          <div>
+            <span className="eyebrow">GỢI Ý QUÁN ĂN TẠI ĐÀ NẴNG</span>
+            <h2>
+              {activePair
+                ? `Quán bán ${activePair.food?.name ?? activePair.dish.class_name.replaceAll('_', ' ')}`
+                : `Quán ngon cho ${search.data.dishes.length} món đã nhận diện`}
+            </h2>
+          </div>
+          {activePair?.food && (
+            <Link className="text-link" to={`/restaurants?foodId=${activePair.food.id}`}>Xem tất cả quán →</Link>
+          )}
+        </div>
+
+        {foodCatalog.isLoading || detailsLoading ? (
+          <div className="ai-progress"><div className="spinner" /><span>Đang tìm quán bán phù hợp...</span></div>
+        ) : foodCatalog.error ? (
+          <p className="form-error" role="alert">{foodCatalog.error.message}</p>
+        ) : detailsError ? (
+          <p className="form-error" role="alert">{detailsError.message}</p>
+        ) : displayedRestaurants.length ? (
+          <div className="restaurant-grid">
+            {displayedRestaurants.map((restaurant) => (
+              <RestaurantCard
+                key={restaurant.id}
+                restaurant={restaurant}
+                favorite={savedIds.has(restaurant.id)}
+                onFavorite={(item) => {
+                  if (!localStorage.getItem('dnfg_token')) { navigate('/login'); return; }
+                  favoriteMutation.mutate(item);
+                }}
+              />
+            ))}
+          </div>
+        ) : (
+          <div className="inline-state">
+            <p>{activePair && !activePair.food ? 'Món AI nhận diện chưa có trong danh mục quán ăn.' : 'Chưa tìm thấy quán phù hợp với món ăn này.'}</p>
+          </div>
+        )}
+      </section>
+    )}
+
+    {/* Khung Lịch sử tìm kiếm dạng hình chữ nhật ngang (w-full, lưới 3-4 cột) */}
+    <section className="history-panel history-panel--horizontal">
+      <div className="history-title history-title--horizontal">
+        <div className="history-title-left">
+          <span aria-hidden="true">⏱</span>
+          <h2>Lịch sử tìm kiếm</h2>
+        </div>
+        {localStorage.getItem('dnfg_token') && (
+          <button
+            className="text-button history-clear"
+            disabled={clearHistory.isPending || !history.data?.length}
+            onClick={() => clearHistory.mutate()}
+          >
+            Xóa lịch sử
+          </button>
         )}
       </div>
 
-      <aside className="history-panel">
-        <div className="history-title"><h2>Lịch sử tìm kiếm</h2><span>⏱</span></div>
-        {localStorage.getItem('dnfg_token') ? (
-          <>
-            <button className="text-button history-clear" disabled={clearHistory.isPending || !history.data?.length} onClick={() => clearHistory.mutate()}>Xóa lịch sử</button>
-            {clearHistory.error && <p className="form-error" role="alert">{clearHistory.error.message}</p>}
-            <DataState loading={history.isLoading} error={history.error} empty={!history.data?.length} retry={() => void history.refetch()}>
+      {localStorage.getItem('dnfg_token') ? (
+        <>
+          {clearHistory.error && <p className="form-error" role="alert">{clearHistory.error.message}</p>}
+          <DataState loading={history.isLoading} error={history.error} empty={!history.data?.length} retry={() => void history.refetch()}>
+            <div className="history-horizontal-grid">
               {history.data?.map((entry) => (
-                <div className="history-item" key={entry.id}>
+                <div className="history-card-item" key={entry.id}>
                   <span className="history-thumb">🍜</span>
-                  <span>
+                  <span className="history-card-text">
                     <strong>{entry.foods.map((food) => food.name).join(', ') || 'Ảnh món ăn'}</strong>
                     <small>{new Date(entry.createdAt).toLocaleDateString('vi-VN')}</small>
                   </span>
                 </div>
               ))}
-            </DataState>
-          </>
-        ) : (
-          <div className="history-login">
-            <span>🔐</span>
-            <p>Đăng nhập để xem lại những món bạn đã tìm.</p>
-            <Link className="text-link" to="/login">Đăng nhập ngay →</Link>
-          </div>
-        )}
-      </aside>
-    </div>
+            </div>
+          </DataState>
+        </>
+      ) : (
+        <div className="history-login history-login--horizontal">
+          <span>🔐</span>
+          <p>Đăng nhập để lưu và xem lại những món bạn đã tìm kiếm bằng hình ảnh.</p>
+          <Link className="text-link" to="/login">Đăng nhập ngay →</Link>
+        </div>
+      )}
+    </section>
   </div>;
 }
 
