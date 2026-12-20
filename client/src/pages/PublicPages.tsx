@@ -457,8 +457,7 @@ export function SearchPage() {
                     {search.data?.dishes.map((dish) => {
                       const isFocused = selected === 'all' || selected === dish.order;
                       const isActive = selected === dish.order;
-                      const labelInside = dish.box_percent.top < 12;
-                      const labelRight = dish.box_percent.left > 62;
+                      const labelRight = dish.box_percent.left + dish.box_percent.width > 75 || dish.box_percent.left > 60;
                       const matchedFood = matchedDishPairs.find((p) => p.dish.order === dish.order)?.food;
                       const displayName = matchedFood?.name ?? dish.class_name.replaceAll('_', ' ');
                       return (
@@ -489,7 +488,7 @@ export function SearchPage() {
                           }}
                         >
                           <span
-                            className={`prediction-label ${labelInside ? 'prediction-label--inside' : ''} ${labelRight ? 'prediction-label--right' : ''}`}
+                            className={`prediction-label ${labelRight ? 'prediction-label--right' : ''}`}
                             style={{ backgroundColor: dish.color }}
                           >
                             #{dish.order} {displayName} · {dish.confidence}%
@@ -498,13 +497,6 @@ export function SearchPage() {
                       );
                     })}
                   </div>
-                  <button
-                    type="button"
-                    className="remove-image"
-                    onClick={() => { setPreview(''); setFile(null); setSelected('all'); search.reset(); }}
-                  >
-                    ✕ Đổi ảnh
-                  </button>
                 </div>
               ) : (
                 <>
@@ -542,14 +534,24 @@ export function SearchPage() {
 
             {fileError && <p className="form-error" role="alert">{fileError}</p>}
             {file && (
-              <button
-                type="button"
-                className="button primary search-submit"
-                disabled={search.isPending}
-                onClick={() => search.mutate(file)}
-              >
-                {search.isPending ? 'Đang nhận diện món ăn...' : 'Tìm món ăn ✦'}
-              </button>
+              <div className="search-action-row">
+                <button
+                  type="button"
+                  className="button primary search-submit"
+                  disabled={search.isPending}
+                  onClick={() => search.mutate(file)}
+                >
+                  {search.isPending ? 'Đang nhận diện món ăn...' : 'Tìm món ăn ✦'}
+                </button>
+                <button
+                  type="button"
+                  className="button search-change-btn"
+                  disabled={search.isPending}
+                  onClick={() => { setPreview(''); setFile(null); setSelected('all'); search.reset(); }}
+                >
+                  ✕ Đổi ảnh
+                </button>
+              </div>
             )}
           </div>
         </div>

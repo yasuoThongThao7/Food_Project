@@ -1754,10 +1754,11 @@ body {
   max-height: 480px;
   aspect-ratio: 1 / 1;
   min-height: 0 !important;
-  padding: 10px;
+  padding: 32px;
   border-style: solid;
   border-color: #d4e3dd;
   background: #10241f;
+  overflow: visible;
   box-shadow: 0 12px 30px rgba(16, 36, 31, 0.14);
 }
 .upload-icon {
@@ -1782,17 +1783,17 @@ body {
   margin-top: 14px;
 }
 
-/* Image Preview & Pixel-Exact Rounded Bounding Box Overlay (480x480 max) */
+/* Image Preview & Pixel-Exact Rounded Bounding Box Overlay (480x480 with 32px dark gutter) */
 .upload-preview {
   width: 100%;
   height: 100%;
-  max-width: 480px;
-  max-height: 480px;
+  max-width: 100%;
+  max-height: 100%;
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  overflow: hidden;
+  overflow: visible;
   border-radius: 12px;
 }
 .prediction-image {
@@ -1802,6 +1803,7 @@ body {
   justify-content: center;
   max-width: 100%;
   max-height: 100%;
+  overflow: visible;
   line-height: 0;
 }
 .prediction-image img {
@@ -1897,12 +1899,25 @@ body {
 .remove-image:hover {
   background: #fff;
 }
-.search-submit {
-  width: 100%;
+.search-action-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   margin-top: 14px;
+}
+.search-action-row .search-submit {
+  flex: 1;
+  margin-top: 0;
   padding: 13px 20px;
   border-radius: 14px;
   font-size: 15px;
+}
+.search-change-btn {
+  flex: 0 0 auto;
+  padding: 13px 16px;
+  border-radius: 14px;
+  font-size: 14px;
+  white-space: nowrap;
 }
 
 /* Multi-Dish Cards Grid */
