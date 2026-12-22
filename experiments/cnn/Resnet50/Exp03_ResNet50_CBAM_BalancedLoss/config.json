@@ -1,0 +1,21 @@
+{
+    "experiment_id": "CNN_Exp03_ResNet50_CBAM_BalancedLoss",
+    "architecture": "resnet50_cbam",
+    "loss_function": "ClassBalanced_LabelSmoothingCE",
+    "label_smoothing": 0.1,
+    "cb_gamma": 0.5,
+    "img_size": 224,
+    "batch_size": 64,
+    "eval_batch_size": 128,
+    "epochs": 25,
+    "patience": 7,
+    "lr": 0.0001,
+    "weight_decay": 0.01,
+    "seed": 42,
+    "params_M": 24.25,
+    "inference_ms": 2.25,
+    "test_top1": 0.8764,
+    "test_macro_f1": 0.8759,
+    "test_dn8_f1": 0.8454,
+    "metrics_note": "backfilled from eval_log.txt & CONTEXT.md"
+}

@@ -1,13 +1,31 @@
-# Model weights (large binaries)
-weights/
-**/weights/
-*.pt
-*.pth
+# Bảo mật (giữ lại .env.example, chặn toàn bộ .env)
+.env
+**/.env
+!.env.example
+!**/.env.example
 
-# Python & Node artifacts
-__pycache__/
+# Thư mục thư viện & build
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+build/
+**/build/
 .venv/
 venv/
-node_modules/
-dist/
+__pycache__/
+**/__pycache__/
+*.pyc
+
+# File IDE, kết quả test & rác hệ thống macOS
+.idea/
+**/.idea/
+test-results/
+**/test-results/
+playwright-report/
+**/playwright-report/
 .DS_Store
+
+# Trọng số trùng lặp/nặng trong quá trình huấn luyện (vẫn giữ notebook, csv, biểu đồ, config)
+experiments/**/weights/*.pt
+experiments/**/weights/*.pth

@@ -1,0 +1,3 @@
+Model_Family,Run_Name,Epochs,ImgSz,Precision,Recall,mAP50,mAP50_95,Val_Box_Loss,Val_Cls_Loss
+yolov11,yolo11n_vietfood43_baseline,50,640,0.8495,0.7921,0.8569,0.7178,0.5967,0.6627
+yolov8,43Class_Baseline,50,640,0.8528,0.7579,0.8432,0.6962,0.6396,0.7206

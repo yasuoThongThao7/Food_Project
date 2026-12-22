@@ -1,0 +1,18 @@
+{
+    "experiment_id": "CNN_Exp01_ResNet50_Baseline",
+    "architecture": "resnet50",
+    "pretrained_weights": "IMAGENET1K_V2",
+    "img_size": 224,
+    "batch_size": 64,
+    "eval_batch_size": 128,
+    "epochs": 25,
+    "patience": 7,
+    "lr": 0.0001,
+    "weight_decay": 0.01,
+    "num_workers": 2,
+    "cache_size": 256,
+    "gpu_augmentation": true,
+    "seed": 42,
+    "params_M": 23.60,
+    "metrics_note": "params_M backfilled from CONTEXT.md"
+}
