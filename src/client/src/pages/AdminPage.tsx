@@ -41,7 +41,7 @@ export default function AdminPage() {
   const users = useQuery({ queryKey: queryKeys.adminUsers(search, page), queryFn: () => getAdminUsers({ q: search, page }), enabled: tab === 'users' });
   const restaurants = useQuery({ queryKey: queryKeys.restaurants({ admin: true, page }), queryFn: () => getRestaurants({ page, limit: 12 }), enabled: tab === 'restaurants' });
   const foods = useQuery({ queryKey: queryKeys.foods({ admin: true, page }), queryFn: () => getFoods({ page, limit: 12 }), enabled: tab === 'foods' });
-  const articles = useQuery({ queryKey: queryKeys.articles(page), queryFn: () => getArticles({ page, limit: 12 }), enabled: tab === 'articles' });
+  const articles = useQuery({ queryKey: [...queryKeys.articles(page), 'admin'], queryFn: () => getArticles({ page, limit: 12 }), enabled: tab === 'articles' });
 
   const refresh = (type: Entity) => {
     if (type === 'restaurant') void queryClient.invalidateQueries({ queryKey: ['restaurants'] });
