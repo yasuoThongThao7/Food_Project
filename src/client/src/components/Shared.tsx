@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { getToken } from '../api/http';
 import type { Food, Restaurant, User } from '../api/types';
@@ -133,11 +133,17 @@ export function MapLink({ restaurant }: { restaurant: Pick<Restaurant, 'lat' | '
 
 export function SearchBox({ value, onChange, placeholder = 'Tìm kiếm...' }: { value: string; onChange: (value: string) => void; placeholder?: string }) {
   const [local, setLocal] = useState(value);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
   useEffect(() => setLocal(value), [value]);
+
   useEffect(() => {
-    const timer = window.setTimeout(() => onChange(local), 400);
+    if (local === value) return;
+    const timer = window.setTimeout(() => onChangeRef.current(local), 400);
     return () => window.clearTimeout(timer);
-  }, [local, onChange]);
+  }, [local, value]);
+
   return (
     <label className="search-box">
       <span aria-hidden="true">⌕</span>
@@ -158,8 +164,29 @@ export function FormField({ label, children }: { label: string; children: ReactN
   return <label className="form-field"><span>{label}</span>{children}</label>;
 }
 
-export function AuthLayout({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
-  return <section className="auth-page"><div className="auth-art"><span>🥢</span><h2>Mỗi món ngon<br />là một câu chuyện.</h2><p>Khám phá Đà Nẵng qua từng hương vị.</p></div><div className="auth-form-wrap"><Link className="back-link" to="/">← Trang chủ</Link><h1>{title}</h1><p>{subtitle}</p>{children}</div></section>;
+export function AuthLayout({
+  title,
+  subtitle,
+  imageUrl,
+  artTitle,
+  artSubtitle,
+  children
+}: {
+  title: string;
+  subtitle: string;
+  imageUrl?: string;
+  artTitle?: ReactNode;
+  artSubtitle?: string;
+  children: ReactNode;
+}) {
+  const artStyle = imageUrl
+    ? {
+        backgroundImage: `linear-gradient(0deg,#2c2119dc,#523b2b40), url("${imageUrl}")`,
+        backgroundPosition: 'center',
+        backgroundSize: 'cover'
+      }
+    : undefined;
+  return <section className="auth-page"><div className="auth-art" style={artStyle}><span>🥢</span><h2>{artTitle ?? <>Mỗi món ngon<br />là một câu chuyện.</>}</h2><p>{artSubtitle ?? 'Khám phá Đà Nẵng qua từng hương vị.'}</p></div><div className="auth-form-wrap"><Link className="back-link" to="/">← Trang chủ</Link><h1>{title}</h1><p>{subtitle}</p>{children}</div></section>;
 }
 
 export function FormMessage({ message }: { message: string }) {

@@ -31,18 +31,18 @@ def build_fallback(payload: dict[str, Any]) -> list[dict[str, Any]]:
 
         def score(row: dict[str, Any]) -> float:
             if profile.get("prioritizeNearby"):
-                return -float(row["distanceFromAddressKm"])
+                return -float(row.get("distanceFromAddressKm") or 0)
             restaurant_id = row["id"]
             matching_foods = set(row.get("foodIds", [])) & search_ids
             return (
                 3 * (restaurant_id in favorites)
                 + 2 * (restaurant_id in rated)
                 + bool(matching_foods)
-                + float(row.get("rating", 0)) / 5
+                + float(row.get("rating") or 0) / 5
             )
 
         selected = max(
-            options, key=lambda row: (score(row), float(row.get("rating", 0)), -int(row["id"]))
+            options, key=lambda row: (score(row), float(row.get("rating") or 0), -int(row["id"]))
         )
         selected_id = int(selected["id"])
         used.add(selected_id)

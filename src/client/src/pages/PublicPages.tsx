@@ -32,9 +32,9 @@ export function HomePage() {
   const restaurants = useQuery({ queryKey: queryKeys.restaurants({ sort: 'rating', page: 1 }), queryFn: () => getRestaurants({ sort: 'rating', page: 1, limit: 6 }) });
   const articles = useQuery({ queryKey: queryKeys.articles(1), queryFn: () => getArticles({ page: 1, limit: 4 }) });
   const heroSlides = [
-    { src: 'https://images.unsplash.com/photo-1555939594-58d7cb561ad1?auto=format&fit=crop&w=1100&q=85', alt: 'Bàn đồ ăn Việt Nam', caption: 'Thực đơn địa phương' },
-    { src: 'https://images.unsplash.com/photo-1504674900247-0877df9cc836?auto=format&fit=crop&w=1100&q=85', alt: 'Món ăn đa dạng', caption: 'Đủ món, đủ trải nghiệm' },
-    { src: 'https://images.unsplash.com/photo-1547592180-85f173990554?auto=format&fit=crop&w=1100&q=85', alt: 'Món ăn Việt', caption: 'Hương vị dễ nhớ' }
+    { src: '/hero-mi-quang.jpg', alt: 'Mì Quảng Đà Nẵng đậm đà hương vị địa phương', caption: 'Mì Quảng Đà Nẵng' },
+    { src: '/hero-banh-trang-cuon.jpg', alt: 'Bánh tráng cuốn thịt heo hai đầu da chấm mắm nêm', caption: 'Bánh tráng cuốn thịt heo' },
+    { src: '/hero-hai-san-da-nang.jpg', alt: 'Hải sản tươi ngon ven biển Đà Nẵng', caption: 'Hải sản ven biển' }
   ];
   const [heroSlide, setHeroSlide] = useState(0);
   const [articleSlide, setArticleSlide] = useState(0);

@@ -36,7 +36,13 @@ export function LoginPage() {
     setMessage('');
     mutation.mutate({ email: String(form.get('email')), password: String(form.get('password')) });
   };
-  return <AuthLayout title="Chào mừng bạn trở lại" subtitle={itineraryPrompt ? 'Đăng nhập để tạo lộ trình ẩm thực dành riêng cho bạn.' : 'Đăng nhập để lưu lại những khám phá ngon lành.'}><Form onSubmit={submit}><FormField label="Email"><input name="email" type="email" autoComplete="email" placeholder="ban@email.com" required /></FormField><FormField label="Mật khẩu"><input name="password" type="password" autoComplete="current-password" placeholder="Nhập mật khẩu" required /></FormField><FormMessage message={message || mutation.error?.message || ''} /><button className="button primary full-button" disabled={mutation.isPending}>{mutation.isPending ? 'Đang đăng nhập...' : 'Đăng nhập'}</button></Form><p className="auth-switch">Chưa có tài khoản? <Link to="/register">Đăng ký miễn phí</Link></p></AuthLayout>;
+  return <AuthLayout
+    title="Chào mừng bạn trở lại"
+    subtitle={itineraryPrompt ? 'Đăng nhập để tạo lộ trình ẩm thực dành riêng cho bạn.' : 'Đăng nhập để lưu lại những khám phá ngon lành.'}
+    imageUrl="https://images.unsplash.com/photo-1641440615059-42c8ed3af8c8?auto=format&fit=crop&w=1000&q=85"
+    artTitle={<>Mỗi bữa ăn<br />là một kỷ niệm.</>}
+    artSubtitle="Hương vị Đà Nẵng mộc mạc, đậm đà từ bữa cơm đến hàng quán quen."
+  ><Form onSubmit={submit}><FormField label="Email"><input name="email" type="email" autoComplete="email" placeholder="ban@email.com" required /></FormField><FormField label="Mật khẩu"><input name="password" type="password" autoComplete="current-password" placeholder="Nhập mật khẩu" required /></FormField><FormMessage message={message || mutation.error?.message || ''} /><button className="button primary full-button" disabled={mutation.isPending}>{mutation.isPending ? 'Đang đăng nhập...' : 'Đăng nhập'}</button></Form><p className="auth-switch">Chưa có tài khoản? <Link to="/register">Đăng ký miễn phí</Link></p></AuthLayout>;
 }
 
 export function RegisterPage() {
@@ -59,7 +65,13 @@ export function RegisterPage() {
     setPasswordError('');
     mutation.mutate({ email: String(form.get('email')), name: String(form.get('name')), password });
   };
-  return <AuthLayout title="Tạo tài khoản mới" subtitle="Bắt đầu hành trình khám phá ẩm thực Đà Nẵng."><Form onSubmit={submit}><FormField label="Tên của bạn"><input name="name" autoComplete="name" placeholder="Nguyễn An" required /></FormField><FormField label="Email"><input name="email" type="email" autoComplete="email" placeholder="ban@email.com" required /></FormField><FormField label="Mật khẩu"><input name="password" type="password" autoComplete="new-password" placeholder="Ít nhất 8 ký tự" minLength={8} required /></FormField><FormMessage message={passwordError || mutation.error?.message || ''} /><button className="button primary full-button" disabled={mutation.isPending}>{mutation.isPending ? 'Đang tạo tài khoản...' : 'Tạo tài khoản'}</button></Form><p className="auth-switch">Đã có tài khoản? <Link to="/login">Đăng nhập</Link></p></AuthLayout>;
+  return <AuthLayout
+    title="Tạo tài khoản mới"
+    subtitle="Bắt đầu hành trình khám phá ẩm thực Đà Nẵng."
+    imageUrl="https://images.unsplash.com/photo-1715925717150-2a6d181d8846?auto=format&fit=crop&w=1000&q=85"
+    artTitle={<>Bắt đầu hành trình<br />ẩm thực Đà Thành.</>}
+    artSubtitle="Lưu quán ngon, nhận diện món qua ảnh và tự tạo lộ trình ăn uống mỗi ngày."
+  ><Form onSubmit={submit}><FormField label="Tên của bạn"><input name="name" autoComplete="name" placeholder="Nguyễn An" required /></FormField><FormField label="Email"><input name="email" type="email" autoComplete="email" placeholder="ban@email.com" required /></FormField><FormField label="Mật khẩu"><input name="password" type="password" autoComplete="new-password" placeholder="Ít nhất 8 ký tự" minLength={8} required /></FormField><FormMessage message={passwordError || mutation.error?.message || ''} /><button className="button primary full-button" disabled={mutation.isPending}>{mutation.isPending ? 'Đang tạo tài khoản...' : 'Tạo tài khoản'}</button></Form><p className="auth-switch">Đã có tài khoản? <Link to="/login">Đăng nhập</Link></p></AuthLayout>;
 }
 
 export function FavoritesPage() {
