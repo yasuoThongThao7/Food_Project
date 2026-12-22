@@ -1,13 +1,9 @@
-# Model weights (large binaries)
-weights/
+# Model weights (large binary files - never commit)
 **/weights/
-*.pt
-*.pth
 
-# Python & Node artifacts
-__pycache__/
-.venv/
-venv/
-node_modules/
-dist/
+# Jupyter & Python caches
+**/.ipynb_checkpoints/
+**/__pycache__/
+
+# macOS metadata
 .DS_Store

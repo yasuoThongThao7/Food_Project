@@ -1,0 +1,13 @@
+# Model weights (large binaries)
+weights/
+**/weights/
+*.pt
+*.pth
+
+# Python & Node artifacts
+__pycache__/
+.venv/
+venv/
+node_modules/
+dist/
+.DS_Store
