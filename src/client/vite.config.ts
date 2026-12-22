@@ -14,7 +14,7 @@ export default defineConfig({
   plugins: [react()],
   server: {
     proxy: {
-      '^/(auth|search|predict|foods|restaurants|favorites|itinerary|articles|admin|health)(/|$)': apiProxy,
+      '^/(auth|search|predict|foods|restaurants|favorites|itinerary|articles|admin|health)(/|\\?|$)': apiProxy,
     },
   },
 });
