@@ -1,8 +1,10 @@
 import hashlib
 import hmac
 import json
+import re
 import threading
 import time
+import unicodedata
 from datetime import date as date_type
 from datetime import timedelta
 from typing import Any
@@ -158,6 +160,432 @@ def _page(query: Any, page: int, limit: int) -> tuple[list[Any], dict[str, int]]
     return items, {"page": page, "limit": limit, "total": total}
 
 
+_DANANG_DISTRICTS_RE = re.compile(
+    r",?\s*(?:quận\s+|huyện\s+)?(?:hải châu|sơn trà|thanh khê|ngũ hành sơn|liên chiểu|cẩm lệ|hòa vang)\b",
+    re.IGNORECASE,
+)
+_TRAILING_CITY_RE = re.compile(
+    r"(?:,\s*|\s+)(?:đà\s*nẵng|da\s*nang|việt\s*nam|vietnam)\s*$",
+    re.IGNORECASE,
+)
+_LEADING_KIET_RE = re.compile(r"^[Kk](\d+)(?:/\d+[A-Za-z]?)?\s+(.+)$")
+_LEADING_HOUSE_RE = re.compile(r"^(?:số\s+|lô\s+)?\d+[A-Za-z]?(?:/\d+[A-Za-z]?)?\s+(.+)$", re.IGNORECASE)
+
+
+def _strip_city(text: str) -> str:
+    cleaned = re.sub(r"\s+", " ", text.strip()).strip(" ,")
+    while True:
+        updated = _TRAILING_CITY_RE.sub("", cleaned).strip(" ,")
+        if updated == cleaned:
+            break
+        cleaned = updated
+    return cleaned
+
+
+def _geocode_queries(address: str) -> tuple[list[str], str | None, list[str]]:
+    base = _strip_city(address)
+    if not base:
+        return [], None, []
+
+    number_token: str | None = None
+    kiet_match = _LEADING_KIET_RE.match(base)
+    house_match = re.match(r"^(?:số\s+|lô\s+)?(\d+[A-Za-z]?)(?:/\d+[A-Za-z]?)?\s+", base, re.IGNORECASE)
+    if kiet_match:
+        number_token = kiet_match.group(1)
+    elif house_match:
+        number_token = house_match.group(1)
+
+    district_hints = [
+        d.lower()
+        for d in ("Hải Châu", "Sơn Trà", "Thanh Khê", "Ngũ Hành Sơn", "Liên Chiểu", "Cẩm Lệ", "Hòa Vang")
+        if d.lower() in address.lower()
+    ]
+
+    candidates: list[str] = [f"{base}, Đà Nẵng, Việt Nam"]
+    if kiet_match:
+        num, rest = kiet_match.groups()
+        candidates.append(f"Kiệt {num} {rest}, Đà Nẵng, Việt Nam")
+        candidates.append(f"{num} {rest}, Đà Nẵng, Việt Nam")
+        candidates.append(f"{rest}, Đà Nẵng, Việt Nam")
+    else:
+        no_district = _DANANG_DISTRICTS_RE.sub("", base).strip(" ,")
+        if no_district and no_district != base:
+            candidates.append(f"{no_district}, Đà Nẵng, Việt Nam")
+        street_only = _LEADING_HOUSE_RE.sub(r"\1", no_district or base).strip(" ,")
+        if street_only and street_only not in (base, no_district):
+            candidates.append(f"Đường {street_only}, Đà Nẵng, Việt Nam")
+            candidates.append(f"{street_only}, Đà Nẵng, Việt Nam")
+
+    seen: set[str] = set()
+    unique: list[str] = []
+    for item in candidates:
+        key = item.casefold()
+        if key not in seen:
+            seen.add(key)
+            unique.append(item)
+    return unique[:4], number_token, district_hints
+
+
+def _score_geocode_candidate(
+    item: dict[str, Any], number_token: str | None, district_hints: list[str]
+) -> tuple[int, int, float]:
+    try:
+        lat = float(item["lat"])
+        lng = float(item["lon"])
+    except (KeyError, TypeError, ValueError):
+        return (-1, -1, -1.0)
+    if not (_BBOX[0] <= lat <= _BBOX[1] and _BBOX[2] <= lng <= _BBOX[3]):
+        return (-1, -1, -1.0)
+
+    display = str(item.get("display_name", "")).casefold()
+    addr = item.get("address") if isinstance(item.get("address"), dict) else {}
+    house = str(addr.get("house_number", "")).casefold()
+    road = str(addr.get("road", "")).casefold()
+
+    score = 0
+    if number_token:
+        num_low = number_token.casefold()
+        if house == num_low or f"k{num_low}" in display or f"kiệt {num_low}" in display:
+            score += 50
+        elif re.search(rf"(?:^|\b){re.escape(num_low)}(?:\b|/)", display):
+            score += 30
+    for hint in district_hints:
+        if hint in display:
+            score += 15
+    if road:
+        score += 5
+    specificity = 1 if item.get("type") in {"house", "building", "residential", "university", "restaurant", "cafe"} else 0
+    importance = float(item.get("importance") or 0.0)
+    return (score, specificity, importance)
+
+
+_PHOTON_URL = "https://photon.komoot.io/api"
+_DANANG_STREET_FALLBACK: tuple[tuple[str, tuple[float, float]], ...] = (
+    ("nguyễn lương bằng", (16.073696, 108.149584)),
+    ("tôn đức thắng", (16.072772, 108.152153)),
+    ("trần bình trọng", (16.065961, 108.218679)),
+    ("hải phòng", (16.071000, 108.211000)),
+    ("lê duẩn", (16.071363, 108.220264)),
+    ("hùng vương", (16.067200, 108.214500)),
+    ("hoàng diệu", (16.058855, 108.216440)),
+    ("ông ích khiêm", (16.061983, 108.216348)),
+    ("võ nguyên giáp", (16.065000, 108.247000)),
+    ("nguyễn văn linh", (16.060902, 108.221727)),
+    ("trần kế xương", (16.067135, 108.216869)),
+    ("lê lợi", (16.078290, 108.219432)),
+    ("lê thanh nghị", (16.041718, 108.215705)),
+    ("hà thị thân", (16.059710, 108.231565)),
+    ("phan đăng lưu", (16.036924, 108.217727)),
+    ("nguyễn văn thoại", (16.057331, 108.243617)),
+    ("trần quang khải", (16.104195, 108.251751)),
+    ("nguyễn hữu thọ", (16.019188, 108.211557)),
+    ("trần hưng đạo", (16.077345, 108.228861)),
+    ("nguyễn chí thanh", (16.073790, 108.221697)),
+    ("cách mạng tháng tám", (16.015393, 108.201325)),
+    ("ngô quyền", (16.090701, 108.242762)),
+    ("phạm văn đồng", (16.070565, 108.237094)),
+    ("nguyễn tất thành", (16.074238, 108.203489)),
+    ("trưng nữ vương", (16.059020, 108.221313)),
+    ("trần phú", (16.065006, 108.223517)),
+    ("phan châu trinh", (16.057249, 108.219059)),
+    ("liên chiểu", (16.073700, 108.150000)),
+    ("hải châu", (16.067800, 108.220800)),
+    ("sơn trà", (16.077000, 108.237000)),
+    ("thanh khê", (16.066000, 108.198000)),
+    ("ngũ hành sơn", (16.041700, 108.242500)),
+    ("cẩm lệ", (16.017000, 108.205000)),
+)
+
+
+def _photon_geocode(
+    queries: list[str], number_token: str | None, district_hints: list[str]
+) -> tuple[float, float] | None:
+    results: list[dict[str, Any]] = []
+    for query in queries[:2]:
+        try:
+            response = httpx.get(
+                _PHOTON_URL,
+                params={
+                    "q": query,
+                    "lat": 16.0544,
+                    "lon": 108.2022,
+                    "limit": 5,
+                    "bbox": f"{_BBOX[2]},{_BBOX[0]},{_BBOX[3]},{_BBOX[1]}",
+                },
+                headers={"User-Agent": settings.osm_user_agent},
+                timeout=settings.osm_timeout_ms / 1000,
+            )
+            response.raise_for_status()
+            payload = response.json()
+        except (httpx.HTTPError, ValueError):
+            continue
+        features = payload.get("features") if isinstance(payload, dict) else None
+        if not isinstance(features, list):
+            continue
+        for feature in features:
+            if not isinstance(feature, dict):
+                continue
+            geom = feature.get("geometry")
+            props = feature.get("properties")
+            coords = geom.get("coordinates") if isinstance(geom, dict) else None
+            if not isinstance(coords, list) or len(coords) < 2 or not isinstance(props, dict):
+                continue
+            lon, lat = coords[0], coords[1]
+            display_parts = [
+                props.get("name"),
+                props.get("housenumber"),
+                props.get("street"),
+                props.get("district"),
+                props.get("city"),
+            ]
+            item = {
+                "lat": lat,
+                "lon": lon,
+                "display_name": ", ".join(str(p) for p in display_parts if p),
+                "address": {
+                    "house_number": props.get("housenumber") or "",
+                    "road": props.get("street") or props.get("name") or "",
+                },
+                "type": props.get("osm_value") or "",
+                "importance": 0.1 if props.get("housenumber") else 0.05,
+            }
+            if _score_geocode_candidate(item, number_token, district_hints)[0] >= 0:
+                results.append(item)
+        if results:
+            break
+    if not results:
+        return None
+    best = max(
+        results,
+        key=lambda item: _score_geocode_candidate(item, number_token, district_hints),
+    )
+    return float(best["lat"]), float(best["lon"])
+
+
+def _fold_vi(text: str) -> str:
+    decomposed = unicodedata.normalize("NFD", text.replace("đ", "d").replace("Đ", "D"))
+    stripped = "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
+    return re.sub(r"\s+", " ", stripped).strip().casefold()
+
+
+def _meaningful_query_tokens(address: str) -> tuple[list[str], list[str], str | None, list[str]]:
+    base = _strip_city(address)
+    kiet_match = _LEADING_KIET_RE.match(base)
+    house_match = re.match(r"^(?:số\s+|lô\s+)?(\d+[A-Za-z]?)(?:/\d+[A-Za-z]?)?\s+(.+)$", base, re.IGNORECASE)
+    number_token: str | None = None
+    street_part = base
+    if kiet_match:
+        number_token = kiet_match.group(1)
+        street_part = kiet_match.group(2)
+    elif house_match:
+        number_token = house_match.group(1)
+        street_part = house_match.group(2)
+
+    district_hints = [
+        d.lower()
+        for d in ("Hải Châu", "Sơn Trà", "Thanh Khê", "Ngũ Hành Sơn", "Liên Chiểu", "Cẩm Lệ", "Hòa Vang")
+        if d.lower() in address.lower()
+    ]
+    cleaned_street = re.sub(r"[,\./\-]+", " ", street_part)
+    raw_words = [w for w in cleaned_street.split() if len(w) >= 2]
+    folded_words = [_fold_vi(w) for w in raw_words]
+    while folded_words and folded_words[-1] in {"da", "nang", "viet", "nam"}:
+        folded_words.pop()
+        raw_words.pop()
+
+    tokens = [tok for tok in folded_words if tok]
+    accented_tokens = [
+        unicodedata.normalize("NFC", raw).casefold()
+        for raw in raw_words
+        if not raw.isascii()
+    ]
+    return tokens, accented_tokens, number_token, district_hints
+
+
+def _format_photon_suggestion(props: dict[str, Any]) -> tuple[str, str]:
+    name = str(props.get("name") or "").strip()
+    house = str(props.get("housenumber") or "").strip()
+    street = str(props.get("street") or "").strip()
+    locality = str(props.get("locality") or "").strip()
+    district = str(props.get("district") or "").strip()
+
+    main_parts: list[str] = []
+    if house and street:
+        if name and name.casefold() != street.casefold() and not name.startswith(house):
+            main_parts.append(name)
+        main_parts.append(f"{house} {street}")
+    elif name:
+        main_parts.append(name)
+        if street and street.casefold() not in name.casefold():
+            main_parts.append(street)
+    elif street:
+        main_parts.append(street)
+
+    area_parts = [p for p in (locality, district, "Đà Nẵng") if p]
+    dedup_area: list[str] = []
+    for part in area_parts:
+        if not dedup_area or part.casefold() not in dedup_area[-1].casefold():
+            if not any(part.casefold() in m.casefold() for m in main_parts):
+                dedup_area.append(part)
+
+    label = ", ".join(main_parts + dedup_area)
+    detail = ", ".join(dedup_area) if dedup_area else "Đà Nẵng"
+    return label, detail
+
+
+def _suggest_addresses(query: str) -> list[dict[str, Any]]:
+    cleaned = re.sub(r"\s+", " ", query.strip())
+    words = [w for w in cleaned.split(" ") if w]
+    if len(words) < 3:
+        return []
+
+    tokens, accented_tokens, number_token, district_hints = _meaningful_query_tokens(cleaned)
+    if not tokens:
+        return []
+
+    base = _strip_city(cleaned)
+    if base.casefold().endswith(" đà"):
+        base = base[:-3].strip(" ,")
+    kiet_match = _LEADING_KIET_RE.match(base)
+    photon_query = f"Kiệt {kiet_match.group(1)} {kiet_match.group(2)}" if kiet_match else base
+    if not photon_query:
+        return []
+
+    suggestions: list[dict[str, Any]] = []
+    seen_labels: set[str] = set()
+    photon_failed = False
+
+    for q in dict.fromkeys(
+        [
+            f"{photon_query}, Đà Nẵng",
+            *(
+                [f"{kiet_match.group(2)}, Đà Nẵng"]
+                if kiet_match
+                else []
+            ),
+        ]
+    ):
+        try:
+            response = httpx.get(
+                _PHOTON_URL,
+                params={
+                    "q": q,
+                    "lat": 16.0544,
+                    "lon": 108.2022,
+                    "limit": 10,
+                    "bbox": f"{_BBOX[2]},{_BBOX[0]},{_BBOX[3]},{_BBOX[1]}",
+                },
+                headers={"User-Agent": settings.osm_user_agent},
+                timeout=min(settings.osm_timeout_ms / 1000, 6.0),
+            )
+            response.raise_for_status()
+            payload = response.json()
+        except (httpx.HTTPError, ValueError):
+            photon_failed = True
+            continue
+
+        features = payload.get("features") if isinstance(payload, dict) else None
+        if not isinstance(features, list):
+            continue
+        for feature in features:
+            if not isinstance(feature, dict):
+                continue
+            geom = feature.get("geometry")
+            props = feature.get("properties")
+            coords = geom.get("coordinates") if isinstance(geom, dict) else None
+            if not isinstance(coords, list) or len(coords) < 2 or not isinstance(props, dict):
+                continue
+            try:
+                lng, lat = float(coords[0]), float(coords[1])
+            except (TypeError, ValueError):
+                continue
+            if not (_BBOX[0] <= lat <= _BBOX[1] and _BBOX[2] <= lng <= _BBOX[3]):
+                continue
+            if props.get("osm_value") in {"bus_stop", "platform"}:
+                continue
+
+            label, detail = _format_photon_suggestion(props)
+            if not label or _fold_vi(label) in {"da nang", "thanh pho da nang"}:
+                continue
+
+            raw_haystack = " ".join(
+                str(props.get(k) or "")
+                for k in ("name", "housenumber", "street", "locality", "district")
+            )
+            folded_haystack = _fold_vi(raw_haystack)
+            if not all(
+                re.search(rf"(?<![a-z0-9]){re.escape(tok)}(?![a-z0-9])", folded_haystack)
+                for tok in tokens
+            ):
+                continue
+            nfc_haystack = unicodedata.normalize("NFC", raw_haystack).casefold()
+            if accented_tokens and not all(
+                re.search(rf"(?<!\w){re.escape(acc_tok)}(?!\w)", nfc_haystack)
+                for acc_tok in accented_tokens
+            ):
+                continue
+            if district_hints and not any(hint in nfc_haystack for hint in district_hints):
+                continue
+
+            dedup_key = label.casefold()
+            if dedup_key in seen_labels:
+                continue
+            seen_labels.add(dedup_key)
+
+            house_val = str(props.get("housenumber") or "").casefold()
+            score = 0
+            if number_token and (
+                house_val == number_token.casefold()
+                or re.search(rf"(?:^|\b){re.escape(number_token.casefold())}(?:\b|/)", folded_haystack)
+            ):
+                score += 50
+            for hint in district_hints:
+                if hint in label.casefold():
+                    score += 15
+            if props.get("type") == "house":
+                score += 10
+
+            suggestions.append(
+                {
+                    "label": label,
+                    "detail": detail,
+                    "lat": round(lat, 6),
+                    "lng": round(lng, 6),
+                    "_score": score,
+                }
+            )
+        if suggestions:
+            break
+
+    if not suggestions and photon_failed:
+        folded_input = _fold_vi(cleaned)
+        for key, (lat, lng) in _DANANG_STREET_FALLBACK:
+            if _fold_vi(key) in folded_input:
+                title = key.title()
+                suggestions.append(
+                    {
+                        "label": f"{title}, Đà Nẵng",
+                        "detail": "Đà Nẵng",
+                        "lat": lat,
+                        "lng": lng,
+                        "_score": 1,
+                    }
+                )
+
+    suggestions.sort(key=lambda item: -item["_score"])
+    final: list[dict[str, Any]] = []
+    for item in suggestions[:6]:
+        entry = {k: v for k, v in item.items() if k != "_score"}
+        cache_key = hmac.new(
+            settings.secret_key.encode(),
+            entry["label"].casefold().encode(),
+            hashlib.sha256,
+        ).hexdigest()
+        _geocode_cache[cache_key] = (time.monotonic(), (entry["lat"], entry["lng"]))
+        final.append(entry)
+    return final
+
+
 def _geocode(address: str) -> tuple[float, float]:
     global _last_geocode
     normalized_address = address.strip()
@@ -173,26 +601,76 @@ def _geocode(address: str) -> tuple[float, float]:
         cached = _geocode_cache.get(cache_key)
         if cached and time.monotonic() - cached[0] < 600:
             return cached[1]
-        wait = 1.0 - (time.monotonic() - _last_geocode)
-        if wait > 0:
-            time.sleep(wait)
-        request_started = True
-        response = httpx.get(
-            settings.osm_nominatim_url,
-            params={
-                "q": f"{normalized_address}, Da Nang, Vietnam",
-                "format": "jsonv2",
-                "limit": 1,
-                "countrycodes": "vn",
-            },
-            headers={"User-Agent": settings.osm_user_agent},
-            timeout=settings.osm_timeout_ms / 1000,
-        )
-        response.raise_for_status()
-        results = response.json()
-        if not results:
+        queries, number_token, district_hints = _geocode_queries(normalized_address)
+        if not queries:
+            raise ApiError(400, "VALIDATION", "Địa chỉ không hợp lệ")
+
+        all_results: list[dict[str, Any]] = []
+        nominatim_error: Exception | None = None
+        for query in queries:
+            wait = 1.0 - (time.monotonic() - _last_geocode)
+            if wait > 0:
+                time.sleep(wait)
+            request_started = True
+            try:
+                response = httpx.get(
+                    settings.osm_nominatim_url,
+                    params={
+                        "q": query,
+                        "format": "jsonv2",
+                        "limit": 5,
+                        "countrycodes": "vn",
+                        "viewbox": f"{_BBOX[2]},{_BBOX[1]},{_BBOX[3]},{_BBOX[0]}",
+                        "bounded": 1,
+                        "addressdetails": 1,
+                    },
+                    headers={"User-Agent": settings.osm_user_agent},
+                    timeout=settings.osm_timeout_ms / 1000,
+                )
+                _last_geocode = time.monotonic()
+                response.raise_for_status()
+                batch = response.json()
+            except (httpx.HTTPError, ValueError) as exc:
+                nominatim_error = exc
+                break
+            if isinstance(batch, list):
+                in_bounds = [
+                    item
+                    for item in batch
+                    if isinstance(item, dict)
+                    and _score_geocode_candidate(item, number_token, district_hints)[0] >= 0
+                ]
+                all_results.extend(in_bounds)
+                if in_bounds:
+                    best_score = max(
+                        _score_geocode_candidate(item, number_token, district_hints)[0]
+                        for item in in_bounds
+                    )
+                    if not number_token or best_score >= 30:
+                        break
+
+        coordinates: tuple[float, float] | None = None
+        if all_results:
+            best = max(
+                all_results,
+                key=lambda item: _score_geocode_candidate(item, number_token, district_hints),
+            )
+            coordinates = float(best["lat"]), float(best["lon"])
+        else:
+            coordinates = _photon_geocode(queries, number_token, district_hints)
+
+        if coordinates is None:
+            lowered = normalized_address.casefold()
+            for key, fallback_coords in _DANANG_STREET_FALLBACK:
+                if key in lowered:
+                    coordinates = fallback_coords
+                    break
+
+        if coordinates is None:
+            if nominatim_error is not None:
+                raise ApiError(400, "VALIDATION", "Không thể xác định tọa độ địa chỉ") from nominatim_error
             raise ApiError(400, "VALIDATION", "Không tìm thấy địa chỉ tại Đà Nẵng")
-        coordinates = float(results[0]["lat"]), float(results[0]["lon"])
+
         _geocode_cache[cache_key] = (time.monotonic(), coordinates)
         if len(_geocode_cache) > 500:
             cutoff = time.monotonic() - 600
@@ -200,7 +678,7 @@ def _geocode(address: str) -> tuple[float, float]:
                 if timestamp < cutoff:
                     _geocode_cache.pop(key, None)
         return coordinates
-    except (httpx.HTTPError, ValueError, KeyError) as exc:
+    except (ValueError, KeyError) as exc:
         raise ApiError(400, "VALIDATION", "Không thể xác định tọa độ địa chỉ") from exc
     finally:
         if request_started:
@@ -383,6 +861,7 @@ def get_food(id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
         select(RestaurantFood, Restaurant)
         .join(Restaurant, Restaurant.id == RestaurantFood.restaurant_id)
         .where(RestaurantFood.food_id == id, Restaurant.is_active.is_(True))
+        .order_by(RestaurantFood.is_signature.desc(), Restaurant.rating_avg.desc(), Restaurant.id.asc())
     ).all()
     return success(
         {
@@ -442,6 +921,7 @@ def get_restaurant(
         select(RestaurantFood, Food)
         .join(Food, Food.id == RestaurantFood.food_id)
         .where(RestaurantFood.restaurant_id == id, Food.is_active.is_(True))
+        .order_by(RestaurantFood.is_signature.desc(), Food.id.asc())
     ).all()
     favorite = bool(
         user
@@ -706,8 +1186,20 @@ def _osm_candidate_payload(
     except osm_itinerary.OSMDataError as exc:
         raise ApiError(503, "AI_UNAVAILABLE", str(exc)) from exc
 
+    eateries = [p for p in places if p.get("amenity") not in {"cafe", "ice_cream"}]
+    drink_spots = [p for p in places if p.get("amenity") in {"cafe", "ice_cream"}]
+    balanced_places = eateries[:28] + drink_spots[:12]
+    if len(balanced_places) < 40:
+        seen_keys = {(p["osmType"], p["osmId"]) for p in balanced_places}
+        for place in places:
+            if (place["osmType"], place["osmId"]) not in seen_keys:
+                balanced_places.append(place)
+                seen_keys.add((place["osmType"], place["osmId"]))
+                if len(balanced_places) >= 40:
+                    break
+
     candidates: list[dict[str, Any]] = []
-    for index, place in enumerate(places[:40], start=1):
+    for index, place in enumerate(balanced_places, start=1):
         candidate_id = -index
         restaurant = {
             **place,
@@ -747,19 +1239,21 @@ def _groq_candidates(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
     selected: list[dict[str, Any]] = []
     selected_ids: set[int] = set()
 
-    for slot, (start, end, _) in SLOTS.items():
+    for slot in SLOTS:
         for _ in range(_GROQ_CANDIDATES_PER_SLOT):
             candidate = next(
                 (
                     row
                     for row in candidates
-                    if row["id"] not in selected_ids
-                    and slot in row["mealSlots"]
-                    and row["open"] <= start
-                    and row["close"] >= end
+                    if row["id"] not in selected_ids and slot in row["mealSlots"]
                 ),
                 None,
             )
+            if candidate is None:
+                candidate = next(
+                    (row for row in candidates if row["id"] not in selected_ids),
+                    None,
+                )
             if candidate is None or len(selected) >= _MAX_GROQ_CANDIDATES:
                 break
             selected.append(candidate)
@@ -799,13 +1293,7 @@ def _groq_candidate(candidate: dict[str, Any]) -> dict[str, Any]:
     ]
     for food in food_details:
         food["description"] = food["description"][:100]
-    eligible_slots = [
-    slot
-    for slot, (start, end, _) in SLOTS.items()
-    if slot in candidate["mealSlots"]
-    and candidate["open"] <= start
-    and candidate["close"] >= end
-    ]
+    eligible_slots = [slot for slot in SLOTS if slot in candidate["mealSlots"]] or list(SLOTS)
     result = {
         "id": candidate["id"],
         "restaurant": restaurant_details,
@@ -846,14 +1334,8 @@ def _ai_plan_validation_error(
                 return f"restaurantId {rid} is used more than once"
             if not isinstance(reason, str) or len(reason) > 120:
                 return f"reason for {slot} must be a string of at most 120 characters"
-            if slot not in candidate["mealSlots"]:
+            if slot not in candidate["mealSlots"] and slot not in SLOTS:
                 return f"restaurantId {rid} does not serve the {slot} meal slot"
-            start, end, _ = SLOTS[slot]
-            if candidate["open"] > start or candidate["close"] < end:
-                return (
-                    f"restaurantId {rid} is open {candidate['open']}-{candidate['close']}, "
-                    f"but {slot} requires {start}-{end}"
-                )
             food_id = row.get("foodId")
             if food_id is not None and int(food_id) not in candidate["foodIds"]:
                 return f"foodId {food_id} does not belong to restaurantId {rid}"
@@ -888,6 +1370,14 @@ def _snapshot_plan(
     return snapshots
 
 
+@router.get("/itinerary/address-suggestions", tags=["itinerary"], response_model=Envelope[list[dict[str, Any]]])
+def suggest_itinerary_addresses(
+    q: str = Query(default="", max_length=240),
+    user: User = Depends(current_user),
+) -> dict[str, Any]:
+    return success(_suggest_addresses(q))
+
+
 @router.post("/itinerary/generate", tags=["itinerary"], response_model=Envelope[dict[str, Any]])
 def generate_itinerary(
     payload: ItineraryInput, db: Session = Depends(get_db), user: User = Depends(current_user)
@@ -899,7 +1389,10 @@ def generate_itinerary(
     if payload.date and chosen_date.isoformat() != payload.date:
         raise ApiError(400, "VALIDATION", "Ngày phải theo định dạng YYYY-MM-DD")
     nearby_origin = None
-    if payload.nearby_address:
+    if payload.nearby_lat is not None and payload.nearby_lng is not None:
+        _validate_coordinates(payload.nearby_lat, payload.nearby_lng)
+        nearby_origin = (payload.nearby_lat, payload.nearby_lng)
+    elif payload.nearby_address:
         nearby_origin = _geocode(payload.nearby_address)
         _validate_coordinates(*nearby_origin)
 
@@ -927,10 +1420,7 @@ def generate_itinerary(
         ]
         candidate_pool.sort(key=lambda candidate: candidate["distanceFromAddressKm"])
     selected_candidates = _groq_candidates(candidate_pool)
-    if not use_backend_data and any(
-        not any(slot in candidate["mealSlots"] for candidate in selected_candidates)
-        for slot in SLOTS
-    ):
+    if not use_backend_data and len(selected_candidates) < len(SLOTS):
         raise ApiError(
             503,
             "AI_UNAVAILABLE",

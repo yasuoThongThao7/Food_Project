@@ -14,3 +14,11 @@ export function categoryLabel(category: string): string {
 export function useCurrentUser() {
   return useQuery({ queryKey: queryKeys.me, queryFn: getMe, enabled: Boolean(getToken()), retry: false });
 }
+
+export function googleMapsDirectionsUrl(lat: number, lng: number): string {
+  return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${lat},${lng}`)}`;
+}
+
+export function googleMapsPlaceUrl(lat: number, lng: number): string {
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${lat},${lng}`)}`;
+}

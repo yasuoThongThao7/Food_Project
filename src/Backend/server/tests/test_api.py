@@ -30,7 +30,7 @@ def test_groq_candidate_payload_is_capped_and_balanced_by_slot():
             )
 
     selected = _groq_candidates(candidates)
-    assert len(selected) == 12
+    assert len(selected) == 9
     assert {
         slot: sum(slot in candidate["mealSlots"] for candidate in selected)
         for slot in SLOTS
@@ -81,35 +81,80 @@ def test_groq_candidate_payload_trims_long_descriptions_without_changing_snapsho
     assert len(compact["foodDetails"][0]["description"]) < len(
         candidate["foodDetails"][0]["description"]
     )
-    assert compact["eligibleSlots"] == ["lunch"]
+    assert compact["eligibleSlots"] == ["lunch", "snack", "dinner"]
     assert candidate["restaurant"]["description"] == "r" * 1000
     assert candidate["foodDetails"][0]["description"] == "f" * 1000
 
 
-def test_ai_plan_validation_explains_hours_mismatch():
+def test_ai_plan_validation_ignores_opening_hours_and_validates_slots():
     candidate = {
         "id": 18,
-        "mealSlots": ["breakfast", "lunch", "snack", "dinner"],
+        "mealSlots": ["lunch", "snack", "dinner"],
         "open": "10:00",
         "close": "16:00",
         "foodIds": [18],
     }
     plan = [
-        {"slot": "breakfast", "restaurantId": 1, "reason": "breakfast"},
         {"slot": "lunch", "restaurantId": 2, "reason": "lunch"},
         {"slot": "snack", "restaurantId": 18, "foodId": 18, "reason": "snack"},
         {"slot": "dinner", "restaurantId": 4, "reason": "dinner"},
     ]
     candidates = [
-        {"id": 1, "mealSlots": ["breakfast"], "open": "06:00", "close": "22:00", "foodIds": []},
-        {"id": 2, "mealSlots": ["lunch"], "open": "06:00", "close": "22:00", "foodIds": []},
+        {"id": 2, "mealSlots": ["lunch"], "open": "10:00", "close": "14:00", "foodIds": []},
         candidate,
-        {"id": 4, "mealSlots": ["dinner"], "open": "06:00", "close": "22:00", "foodIds": []},
+        {"id": 4, "mealSlots": ["dinner"], "open": "17:00", "close": "20:00", "foodIds": []},
     ]
 
-    assert _ai_plan_validation_error(plan, candidates) == (
-        "restaurantId 18 is open 10:00-16:00, but snack requires 15:00-17:00"
-    )
+    assert _ai_plan_validation_error(plan, candidates) is None
+
+
+def test_fallback_itinerary_picks_food_for_lunch_dinner_and_drinks_for_snack():
+    from app.services.itinerary_fallback import build_fallback
+
+    payload = {
+        "profile": {"prioritizeNearby": True},
+        "candidates": [
+            {
+                "id": -1,
+                "name": "Highlands Coffee",
+                "mealSlots": ["snack"],
+                "distanceFromAddressKm": 0.1,
+                "restaurant": {"id": -1, "name": "Highlands Coffee", "amenity": "cafe"},
+                "foodIds": [],
+            },
+            {
+                "id": -2,
+                "name": "The Coffee House",
+                "mealSlots": ["snack"],
+                "distanceFromAddressKm": 0.2,
+                "restaurant": {"id": -2, "name": "The Coffee House", "amenity": "cafe"},
+                "foodIds": [],
+            },
+            {
+                "id": -3,
+                "name": "Quán Mì Quảng Ngon",
+                "mealSlots": ["lunch", "dinner", "snack"],
+                "distanceFromAddressKm": 0.6,
+                "restaurant": {"id": -3, "name": "Quán Mì Quảng Ngon", "amenity": "restaurant"},
+                "foodIds": [],
+            },
+            {
+                "id": -4,
+                "name": "Bún Chả Cá Đà Nẵng",
+                "mealSlots": ["lunch", "dinner", "snack"],
+                "distanceFromAddressKm": 0.8,
+                "restaurant": {"id": -4, "name": "Bún Chả Cá Đà Nẵng", "amenity": "restaurant"},
+                "foodIds": [],
+            },
+        ],
+    }
+
+    plan = build_fallback(payload)
+    by_slot = {item["slot"]: item["restaurantId"] for item in plan}
+    assert list(by_slot.keys()) == ["lunch", "snack", "dinner"]
+    assert by_slot["lunch"] == -3
+    assert by_slot["snack"] == -1
+    assert by_slot["dinner"] == -4
 
 
 def test_osm_place_keeps_unavailable_business_details_unknown():
@@ -278,7 +323,7 @@ def test_itinerary_uses_osm_candidates_without_inserting_restaurants(client, mon
         captured_payload.update(payload)
         return [
             {"slot": slot, "restaurantId": candidate["id"], "reason": "Quán địa phương."}
-            for slot, candidate in zip(SLOTS, payload["candidates"], strict=True)
+            for slot, candidate in zip(SLOTS, payload["candidates"][: len(SLOTS)], strict=True)
         ]
 
     monkeypatch.setattr(ai_itinerary, "generate_plan", valid_plan)
@@ -522,7 +567,7 @@ def test_itinerary_returns_and_stores_candidate_snapshots(client, monkeypatch):
 
     def valid_plan(payload):
         captured_payload.update(payload)
-        candidates = payload["candidates"][:4]
+        candidates = payload["candidates"][:3]
         return [
             {
                 "slot": slot,
@@ -531,7 +576,7 @@ def test_itinerary_returns_and_stores_candidate_snapshots(client, monkeypatch):
                 "reason": "Được chọn theo sở thích.",
             }
             for slot, candidate in zip(
-                ("breakfast", "lunch", "snack", "dinner"), candidates, strict=True
+                ("lunch", "snack", "dinner"), candidates, strict=True
             )
         ]
 
@@ -541,7 +586,7 @@ def test_itinerary_returns_and_stores_candidate_snapshots(client, monkeypatch):
     assert response.status_code == 200
     data = response.json()["data"]
     assert data["source"] == "AI"
-    assert len(data["plan"]) == 4
+    assert len(data["plan"]) == 3
     assert len(captured_payload["candidates"]) <= 12
     first_stop = data["plan"][0]
     sent_candidate = next(
@@ -596,7 +641,7 @@ def test_nearby_address_is_opt_in_and_only_distance_reaches_ai(client, monkeypat
         captured_payloads.append(payload)
         return [
             {"slot": slot, "restaurantId": candidate["id"], "reason": "Quán phù hợp."}
-            for slot, candidate in zip(SLOTS, payload["candidates"], strict=True)
+            for slot, candidate in zip(SLOTS, payload["candidates"][: len(SLOTS)], strict=True)
         ]
 
     monkeypatch.setattr(ai_itinerary, "generate_plan", valid_plan)
@@ -639,7 +684,7 @@ def test_nearby_address_is_opt_in_and_only_distance_reaches_ai(client, monkeypat
     assert fallback.status_code == 200
     assert fallback.json()["data"]["source"] == "FALLBACK"
     fallback_ids = [stop["restaurant"]["id"] for stop in fallback.json()["data"]["plan"]]
-    assert fallback_ids == [row["id"] for row in payload["candidates"]]
+    assert fallback_ids == [row["id"] for row in payload["candidates"][: len(SLOTS)]]
 
 
 def test_itinerary_deletion_is_owner_scoped(client, monkeypatch):
@@ -842,6 +887,7 @@ def test_all_protected_routes_reject_missing_auth(client):
         ("POST", "/favorites", {"targetType": "FOOD", "targetId": client.food_id}),
         ("DELETE", f"/favorites/FOOD/{client.food_id}", None),
         ("POST", "/itinerary/generate", {}),
+        ("GET", "/itinerary/address-suggestions?q=cho+han+da+nang", None),
         ("GET", "/itinerary", None),
         ("GET", "/itinerary/1", None),
         ("DELETE", "/itinerary/1", None),
@@ -871,3 +917,78 @@ def test_all_protected_routes_reject_missing_auth(client):
         response = client.request(method, path, json=body)
         assert response.status_code == 401, (method, path, response.text)
         assert response.json()["error"]["code"] == "UNAUTHORIZED"
+
+
+def test_address_suggestions_requires_three_words_and_filters_accurately(client, monkeypatch):
+    jwt = token(client)
+
+    too_short = client.get(
+        "/itinerary/address-suggestions", params={"q": "k119 nguyễn"}, headers=auth(jwt)
+    )
+    assert too_short.status_code == 200
+    assert too_short.json()["data"] == []
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "features": [
+                    {
+                        "geometry": {"coordinates": [108.224283, 16.068352]},
+                        "properties": {
+                            "name": "Chợ Hàn",
+                            "housenumber": "119",
+                            "street": "Trần Phú",
+                            "locality": "Phước Ninh",
+                            "district": "Hải Châu",
+                            "type": "house",
+                        },
+                    },
+                    {
+                        "geometry": {"coordinates": [108.207075, 16.013566]},
+                        "properties": {
+                            "name": "Chợ Cẩm Lệ",
+                            "street": "Hoàng Xuân Hãn",
+                            "district": "Cẩm Lệ",
+                            "type": "house",
+                        },
+                    },
+                    {
+                        "geometry": {"coordinates": [105.85, 21.02]},
+                        "properties": {
+                            "name": "Chợ Hàn Hà Nội",
+                            "district": "Hoàn Kiếm",
+                            "type": "house",
+                        },
+                    },
+                ]
+            }
+
+    monkeypatch.setattr(api_module.httpx, "get", lambda *args, **kwargs: FakeResponse())
+    res = client.get(
+        "/itinerary/address-suggestions",
+        params={"q": "chợ hàn đà nẵng"},
+        headers=auth(jwt),
+    )
+    assert res.status_code == 200
+    items = res.json()["data"]
+    assert len(items) == 1
+    assert "Chợ Hàn" in items[0]["label"]
+    assert items[0]["lat"] == 16.068352
+    assert items[0]["lng"] == 108.224283
+
+    monkeypatch.setattr(ai_itinerary, "generate_plan", lambda payload: [])
+    gen = client.post(
+        "/itinerary/generate",
+        headers=auth(jwt),
+        json={
+            "date": (date.today() + timedelta(days=50)).isoformat(),
+            "nearbyAddress": items[0]["label"],
+            "nearbyLat": items[0]["lat"],
+            "nearbyLng": items[0]["lng"],
+        },
+    )
+    assert gen.status_code == 200
+    assert gen.json()["data"]["source"] == "FALLBACK"

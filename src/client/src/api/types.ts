@@ -150,6 +150,13 @@ export interface SearchHistory {
   foods: Food[];
 }
 
+export interface AddressSuggestion {
+  label: string;
+  detail: string;
+  lat: number;
+  lng: number;
+}
+
 export interface ItineraryStop {
   slot: 'breakfast' | 'lunch' | 'snack' | 'dinner';
   restaurant: Restaurant | OSMItineraryRestaurant;

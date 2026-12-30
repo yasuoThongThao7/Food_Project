@@ -3,16 +3,17 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   clearSearchHistory, deleteAllItineraries, deleteItinerary, generateItinerary,
-  getFavorites, getItineraries, getItinerary, getSearchHistory, login, register,
+  getAddressSuggestions, getFavorites, getItineraries, getItinerary, getSearchHistory, login, register,
   removeFavorite
 } from '../api/endpoints';
 import { ApiError, saveToken } from '../api/http';
 import { queryKeys } from '../api/queryKeys';
-import type { Itinerary, ItineraryStop, OSMItineraryRestaurant } from '../api/types';
+import type { AddressSuggestion, Itinerary, ItineraryStop, OSMItineraryRestaurant } from '../api/types';
 import {
   AuthLayout, ConfirmModal, DataState, Form, FormField, FormMessage, MapPanel,
   PageHeading, RestaurantCard, StarRating
 } from '../components/Shared';
+import { googleMapsDirectionsUrl, googleMapsPlaceUrl } from '../components/helpers';
 
 export function LoginPage() {
   const navigate = useNavigate();
@@ -99,7 +100,7 @@ function FoodLink({ food }: { food: { id: number; name: string; imageUrl: string
 const slots: Record<ItineraryStop['slot'], { label: string; time: string; emoji: string }> = {
   breakfast: { label: 'Sáng', time: '06:00 – 09:00', emoji: '🌤️' },
   lunch: { label: 'Trưa', time: '11:00 – 13:00', emoji: '☀️' },
-  snack: { label: 'Xế', time: '15:00 – 17:00', emoji: '🍵' },
+  snack: { label: 'Chiều · Thức uống', time: '15:00 – 17:00', emoji: '🥤' },
   dinner: { label: 'Tối', time: '18:00 – 21:00', emoji: '🌙' }
 };
 const slotOrder: ItineraryStop['slot'][] = ['breakfast', 'lunch', 'snack', 'dinner'];
@@ -112,6 +113,7 @@ export function ItineraryPage() {
   const [generationNotice, setGenerationNotice] = useState('');
   const [prioritizeNearby, setPrioritizeNearby] = useState(false);
   const [nearbyAddress, setNearbyAddress] = useState('');
+  const [selectedCoords, setSelectedCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [addressError, setAddressError] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<number | null>(null);
   const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
@@ -186,7 +188,7 @@ export function ItineraryPage() {
   })).slice(0, revealedStops), [sortedPlan, revealedStops]);
   const noPreferences = !favorites.data?.foods.length && !favorites.data?.restaurants.length && !searchHistory.data?.length;
   const create = (forceNew = false) => {
-    const input: { forceNew?: boolean; nearbyAddress?: string } = {};
+    const input: { forceNew?: boolean; nearbyAddress?: string; nearbyLat?: number; nearbyLng?: number } = {};
     if (forceNew) input.forceNew = true;
     if (prioritizeNearby) {
       const address = nearbyAddress.trim();
@@ -195,6 +197,10 @@ export function ItineraryPage() {
         return;
       }
       input.nearbyAddress = address;
+      if (selectedCoords) {
+        input.nearbyLat = selectedCoords.lat;
+        input.nearbyLng = selectedCoords.lng;
+      }
     }
     setAddressError('');
     setGenerated(null);
@@ -216,14 +222,14 @@ export function ItineraryPage() {
         <h3>Tùy chỉnh điểm xuất phát</h3>
         <p className="builder-controls-desc">Bạn có thể để hệ thống tự chọn quán hoặc ưu tiên khu vực gần địa chỉ của mình.</p>
         <label className="nearby-toggle builder-nearby-toggle"><input type="checkbox" checked={prioritizeNearby} onChange={(event) => { setPrioritizeNearby(event.target.checked); setAddressError(''); }} /><span><strong>Ưu tiên quán gần địa chỉ của tôi</strong><small>Tìm quán gần hơn theo tọa độ OpenStreetMap.</small></span></label>
-        {prioritizeNearby && <div className="nearby-address builder-address"><FormField label="Địa chỉ gần bạn"><input value={nearbyAddress} maxLength={240} autoComplete="street-address" onChange={(event) => setNearbyAddress(event.target.value)} placeholder="Ví dụ: 12 Lê Duẩn, Đà Nẵng" /></FormField><p>Địa chỉ chỉ dùng để tìm tọa độ, không lưu vào lịch sử và không gửi cho AI.</p></div>}
+        {prioritizeNearby && <div className="nearby-address builder-address"><AddressAutocomplete value={nearbyAddress} selectedCoords={selectedCoords} onChange={(nextValue) => { setNearbyAddress(nextValue); setSelectedCoords(null); setAddressError(''); }} onSelect={(suggestion) => { setNearbyAddress(suggestion.label); setSelectedCoords({ lat: suggestion.lat, lng: suggestion.lng }); setAddressError(''); }} /><p>Địa chỉ chỉ dùng để tìm tọa độ, không lưu vào lịch sử và không gửi cho AI.</p></div>}
         {addressError && <p className="form-error" role="alert">{addressError}</p>}
         <button className="button primary builder-submit" onClick={() => create()} disabled={generate.isPending}><span>✦</span> Tạo lộ trình hôm nay</button>
       </div>
     </section>}
     {itinerary && <section className="nearby-preference itinerary-preference">
       <label className="nearby-toggle"><input type="checkbox" checked={prioritizeNearby} onChange={(event) => { setPrioritizeNearby(event.target.checked); setAddressError(''); }} /><span><strong>Ưu tiên quán gần địa chỉ của tôi</strong><small>Chỉ sử dụng khi bạn bật tùy chọn này.</small></span></label>
-      {prioritizeNearby && <div className="nearby-address"><FormField label="Địa chỉ gần bạn"><input value={nearbyAddress} maxLength={240} autoComplete="street-address" onChange={(event) => setNearbyAddress(event.target.value)} placeholder="Ví dụ: 12 Lê Duẩn, Đà Nẵng" /></FormField><p>Địa chỉ chỉ được dùng để tìm tọa độ qua OpenStreetMap, không lưu vào lịch sử và không gửi cho AI.</p></div>}
+      {prioritizeNearby && <div className="nearby-address"><AddressAutocomplete value={nearbyAddress} selectedCoords={selectedCoords} onChange={(nextValue) => { setNearbyAddress(nextValue); setSelectedCoords(null); setAddressError(''); }} onSelect={(suggestion) => { setNearbyAddress(suggestion.label); setSelectedCoords({ lat: suggestion.lat, lng: suggestion.lng }); setAddressError(''); }} /><p>Địa chỉ chỉ được dùng để tìm tọa độ qua OpenStreetMap, không lưu vào lịch sử và không gửi cho AI.</p></div>}
       {addressError && <p className="form-error" role="alert">{addressError}</p>}
     </section>}
     {generate.isPending && <div className="generating-card"><div className="spinner" /><div><strong>Đang chuẩn bị hành trình ngon lành...</strong><p>Chúng mình đang tìm quán, cân đối thời gian và sắp xếp lộ trình. Có thể mất đến 2 phút khi AI phản hồi chậm.</p><div className="progress-track"><span style={{ width: `${Math.min(progress / 120 * 95, 95)}%` }} /></div></div></div>}
@@ -243,10 +249,106 @@ function StopCard({ stop, order, fallback }: { stop: ItineraryStop; order: numbe
   const osmRestaurant = isOSMRestaurant(stop.restaurant) ? stop.restaurant : null;
   const databaseRestaurant = isOSMRestaurant(stop.restaurant) ? null : stop.restaurant;
   return <article className="stop-card"><div className="stop-marker">{order}</div><div className="stop-content"><div className="stop-header"><span>{slot.emoji} {slot.label}</span><small>{slot.time}</small></div>{fallback && <span className="fallback-badge">Gợi ý theo đánh giá</span>}
-    {osmRestaurant ? <a href={osmRestaurant.osmUrl} target="_blank" rel="noreferrer" className="stop-restaurant"><ExternalPlaceImage restaurant={osmRestaurant} /><span><strong>{osmRestaurant.name}</strong><small>{osmRestaurant.address}</small></span><span className="stop-arrow">↗</span></a> : databaseRestaurant && <Link to={`/restaurants/${databaseRestaurant.id}`} className="stop-restaurant"><img src={databaseRestaurant.imageUrl} alt={databaseRestaurant.name} /><span><strong>{databaseRestaurant.name}</strong><small>{databaseRestaurant.address}</small></span><span className="stop-arrow">↗</span></Link>}
+    <a href={googleMapsPlaceUrl(stop.restaurant.lat, stop.restaurant.lng)} target="_blank" rel="noreferrer" className="stop-restaurant">
+      {osmRestaurant ? <ExternalPlaceImage restaurant={osmRestaurant} /> : databaseRestaurant && <img src={databaseRestaurant.imageUrl} alt={databaseRestaurant.name} />}
+      <span><strong>{stop.restaurant.name}</strong><small>{stop.restaurant.address}</small></span>
+      <span className="stop-arrow">↗</span>
+    </a>
     <div className="stop-details">{stop.food && <span>🍲 {stop.food.name}</span>}{osmRestaurant ? <><span>Giá chưa có dữ liệu</span><span>Chưa có đánh giá</span><span>{osmRestaurant.openingHours || 'Chưa có giờ mở cửa'}</span></> : databaseRestaurant && <><span>{'₫'.repeat(databaseRestaurant.priceLevel)}</span><StarRating rating={databaseRestaurant.ratingAvg} size="small" /></>}</div>
     {osmRestaurant && <div className="stop-attribution"><a href={osmRestaurant.osmUrl} target="_blank" rel="noreferrer">Dữ liệu © OpenStreetMap contributors</a>{osmRestaurant.imageAttribution && osmRestaurant.imageSourceUrl && <a href={osmRestaurant.imageSourceUrl} target="_blank" rel="noreferrer">Ảnh: {osmRestaurant.imageAttribution}</a>}<a href={osmRestaurant.googleImageSearchUrl} target="_blank" rel="noreferrer">Tìm ảnh trên Google</a></div>}
-    <p className="stop-reason">“{stop.reason}”</p><a className="text-link" target="_blank" rel="noreferrer" href={`https://www.openstreetmap.org/directions?to=${stop.restaurant.lat},${stop.restaurant.lng}`}>Chỉ đường →</a></div></article>;
+    <p className="stop-reason">“{stop.reason}”</p><a className="text-link" target="_blank" rel="noreferrer" href={googleMapsDirectionsUrl(stop.restaurant.lat, stop.restaurant.lng)}>Chỉ đường (Google Maps) →</a></div></article>;
+}
+
+function AddressAutocomplete({
+  value,
+  selectedCoords,
+  onChange,
+  onSelect
+}: {
+  value: string;
+  selectedCoords: { lat: number; lng: number } | null;
+  onChange: (value: string) => void;
+  onSelect: (suggestion: AddressSuggestion) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [items, setItems] = useState<AddressSuggestion[]>([]);
+  const wordCount = value.trim().split(/\s+/).filter(Boolean).length;
+
+  useEffect(() => {
+    const trimmed = value.trim();
+    if (selectedCoords || wordCount < 3) {
+      setLoading(false);
+      setError('');
+      setItems([]);
+      return;
+    }
+    const controller = new AbortController();
+    setLoading(true);
+    setError('');
+    const timer = window.setTimeout(() => {
+      getAddressSuggestions(trimmed, controller.signal)
+        .then((list) => {
+          setItems(list);
+          setLoading(false);
+          setOpen(true);
+        })
+        .catch((err: unknown) => {
+          if (err instanceof DOMException && err.name === 'AbortError') return;
+          setItems([]);
+          setLoading(false);
+          setError('Không thể tải gợi ý địa chỉ lúc này.');
+          setOpen(true);
+        });
+    }, 350);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [value, wordCount, selectedCoords]);
+
+  const showDropdown = open && !selectedCoords && wordCount >= 3;
+
+  return <div className="address-autocomplete">
+    <FormField label="Địa chỉ gần bạn">
+      <input
+        value={value}
+        maxLength={240}
+        autoComplete="street-address"
+        role="combobox"
+        aria-expanded={showDropdown}
+        aria-autocomplete="list"
+        onFocus={() => { if (wordCount >= 3 && !selectedCoords) setOpen(true); }}
+        onBlur={() => { window.setTimeout(() => setOpen(false), 150); }}
+        onKeyDown={(event) => { if (event.key === 'Escape') setOpen(false); }}
+        onChange={(event) => { onChange(event.target.value); setOpen(true); }}
+        placeholder="Nhập từ 3 từ trở lên, ví dụ: 54 Nguyễn Lương Bằng"
+      />
+    </FormField>
+    {selectedCoords && <p className="address-verified-note">✓ Đã chọn địa chỉ chính xác tại Đà Nẵng</p>}
+    {!selectedCoords && wordCount > 0 && wordCount < 3 && <p className="address-hint-note">Nhập thêm để đủ 3 từ trở lên để xem gợi ý địa chỉ chính xác.</p>}
+    {showDropdown && <div className="address-suggestions-box" role="listbox" aria-label="Gợi ý địa chỉ tại Đà Nẵng">
+      {loading && <div className="address-suggestion-status">Đang tìm địa chỉ chính xác tại Đà Nẵng...</div>}
+      {!loading && error && <div className="address-suggestion-status error">{error}</div>}
+      {!loading && !error && items.length === 0 && <div className="address-suggestion-status">Không tìm thấy địa chỉ chính xác khớp tại Đà Nẵng.</div>}
+      {!loading && !error && items.map((item) => <button
+        key={`${item.label}-${item.lat}-${item.lng}`}
+        type="button"
+        role="option"
+        aria-selected={false}
+        className="address-suggestion-item"
+        onMouseDown={(event) => {
+          event.preventDefault();
+          onSelect(item);
+          setOpen(false);
+        }}
+      >
+        <span className="address-suggestion-pin" aria-hidden="true">📍</span>
+        <span><strong>{item.label}</strong><small>{item.detail}</small></span>
+      </button>)}
+    </div>}
+  </div>;
 }
 
 function ExternalPlaceImage({ restaurant }: { restaurant: OSMItineraryRestaurant }) {

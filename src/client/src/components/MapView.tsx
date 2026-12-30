@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import L from 'leaflet';
 import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
+import { googleMapsPlaceUrl } from './helpers';
 
 export interface MapMarker {
   lat: number;
@@ -50,7 +51,7 @@ export function MapView({ markers, polyline = false }: MapViewProps) {
         <FitMarkers markers={markers} />
         {markers.map((marker, index) => (
           <Marker key={`${marker.lat}-${marker.lng}-${index}`} position={[marker.lat, marker.lng]} icon={markerIcon(marker.order)}>
-            <Popup><strong>{marker.order ? `${marker.order}. ` : ''}{marker.label}</strong>{marker.address && <div>{marker.address}</div>}</Popup>
+            <Popup><strong>{marker.order ? `${marker.order}. ` : ''}{marker.label}</strong>{marker.address && <div>{marker.address}</div>}<div style={{ marginTop: 4 }}><a href={googleMapsPlaceUrl(marker.lat, marker.lng)} target="_blank" rel="noreferrer">Mở Google Maps ↗</a></div></Popup>
           </Marker>
         ))}
         {polyline && points.length > 1 && <Polyline positions={points} pathOptions={{ color: '#16483d', weight: 3, dashArray: '8 8' }} />}

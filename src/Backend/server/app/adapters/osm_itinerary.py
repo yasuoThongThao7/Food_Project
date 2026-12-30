@@ -16,11 +16,11 @@ from app.services.itinerary_fallback import SLOTS
 logger = logging.getLogger(__name__)
 
 OVERPASS_QUERY = """
-[out:json][timeout:25];
-(
-  nwr(around:12000,16.0544,108.2022)["amenity"~"^(restaurant|fast_food|cafe)$"];
-);
-out center tags 100;
+[out:json][timeout:15];
+nwr(around:12000,16.0544,108.2022)["amenity"~"^(restaurant|fast_food|food_court)$"];
+out center tags 80;
+nwr(around:12000,16.0544,108.2022)["amenity"~"^(cafe|ice_cream)$"];
+out center tags 40;
 """
 WIKIMEDIA_API_URL = "https://commons.wikimedia.org/w/api.php"
 WIKIMEDIA_USER_AGENT = "DaNangFoodGuide/1.0"
@@ -99,7 +99,12 @@ def _place(element: dict[str, Any]) -> dict[str, Any] | None:
     opening_hours = tags.get("opening_hours", "")
     if not isinstance(opening_hours, str):
         opening_hours = ""
-    open_time, close_time, known_meals = _opening_hours(opening_hours)
+    open_time, close_time, _ = _opening_hours(opening_hours)
+    amenity = str(tags.get("amenity") or "restaurant").strip().casefold()
+    if amenity in {"cafe", "ice_cream"}:
+        default_slots = ["snack"]
+    else:
+        default_slots = ["lunch", "dinner", "snack"]
     district = next(
         (
             str(tags[key]).strip()
@@ -132,8 +137,9 @@ def _place(element: dict[str, Any]) -> dict[str, Any] | None:
         "openingHours": opening_hours or None,
         "openTime": open_time,
         "closeTime": close_time,
-        "mealSlots": known_meals,
-        "eligibleSlots": known_meals or list(SLOTS),
+        "amenity": amenity,
+        "mealSlots": default_slots,
+        "eligibleSlots": default_slots,
         "hoursKnown": open_time is not None and close_time is not None,
         "priceLevel": None,
         "ratingAvg": None,
@@ -166,11 +172,11 @@ def _overpass_query(origin: tuple[float, float] | None) -> str:
         return OVERPASS_QUERY
     latitude, longitude = origin
     return f"""
-[out:json][timeout:25];
-(
-  nwr(around:8000,{latitude:.6f},{longitude:.6f})["amenity"~"^(restaurant|fast_food|cafe)$"];
-);
-out center tags 100;
+[out:json][timeout:12];
+nwr(around:6000,{latitude:.6f},{longitude:.6f})["amenity"~"^(restaurant|fast_food|food_court)$"];
+out center tags 80;
+nwr(around:4500,{latitude:.6f},{longitude:.6f})["amenity"~"^(cafe|ice_cream)$"];
+out center tags 40;
 """
 
 
@@ -270,21 +276,20 @@ def _search_overpass(origin: tuple[float, float] | None = None) -> list[dict[str
     ]
 
 
-def _search_nominatim(origin: tuple[float, float] | None = None) -> list[dict[str, Any]]:
+def _nominatim_query(
+    query: str, origin: tuple[float, float] | None, delta: float
+) -> list[dict[str, Any]]:
     params: dict[str, Any] = {
+        "q": query,
         "format": "jsonv2",
         "addressdetails": 1,
         "extratags": 1,
         "limit": 40,
     }
-    if origin is None:
-        params["q"] = "restaurants in Da Nang, Vietnam"
-    else:
+    if origin is not None:
         latitude, longitude = origin
-        delta = 0.08
         params.update(
             {
-                "q": "restaurant",
                 "viewbox": (
                     f"{longitude - delta:.6f},{latitude + delta:.6f},"
                     f"{longitude + delta:.6f},{latitude - delta:.6f}"
@@ -314,7 +319,9 @@ def _search_nominatim(origin: tuple[float, float] | None = None) -> list[dict[st
         if not isinstance(result, dict) or result.get("type") not in {
             "restaurant",
             "fast_food",
+            "food_court",
             "cafe",
+            "ice_cream",
         }:
             continue
         tags = result.get("extratags")
@@ -337,6 +344,13 @@ def _search_nominatim(origin: tuple[float, float] | None = None) -> list[dict[st
         name = result.get("name")
         if isinstance(name, str) and name.strip():
             tags["name"] = name
+        display_name = result.get("display_name")
+        if isinstance(display_name, str) and display_name.strip() and not tags.get("addr:street"):
+            cleaned = re.sub(r",\s*Việt Nam\s*$", "", display_name.strip())
+            if cleaned.startswith(f"{tags.get('name', '')}, "):
+                cleaned = cleaned[len(tags["name"]) + 2 :]
+            if cleaned:
+                tags.setdefault("addr:full", cleaned)
         tags["amenity"] = result["type"]
         place = _place(
             {
@@ -349,6 +363,27 @@ def _search_nominatim(origin: tuple[float, float] | None = None) -> list[dict[st
         )
         if place:
             places.append(place)
+    return places
+
+
+def _search_nominatim(origin: tuple[float, float] | None = None) -> list[dict[str, Any]]:
+    if origin is None:
+        food_places = _nominatim_query("restaurants in Da Nang, Vietnam", None, 0.05)
+        if len(food_places) >= 3:
+            return food_places
+        cafe_places = _nominatim_query("cafes in Da Nang, Vietnam", None, 0.05)
+        return food_places + cafe_places
+
+    places: list[dict[str, Any]] = []
+    for delta in (0.045, 0.09):
+        food_places = _nominatim_query("restaurant", origin, delta)
+        if len(food_places) < 4:
+            food_places.extend(_nominatim_query("quán ăn", origin, delta))
+        cafe_places = _nominatim_query("cafe", origin, delta)
+        places = food_places + cafe_places
+        food_count = sum(1 for item in food_places if item.get("amenity") not in {"cafe", "ice_cream"})
+        if food_count >= 2 and len(places) >= 3:
+            break
     return places
 
 

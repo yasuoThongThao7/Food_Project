@@ -87,8 +87,8 @@ test('itinerary login and cache generate', async ({ page }) => {
   );
   await page.locator('.itinerary-intro').getByRole('button', { name: /Tạo lộ trình hôm nay/ }).click();
   const firstItinerary = (await firstResponsePromise).json();
-  await expect(page.locator('.stop-card')).toHaveCount(4);
-  await expect(page.locator('.itinerary-map .food-map-marker')).toHaveCount(4);
+  await expect(page.locator('.stop-card')).toHaveCount(3);
+  await expect(page.locator('.itinerary-map .food-map-marker')).toHaveCount(3);
   expect(itineraryDetailLookups).toHaveLength(0);
   await expect(page.getByText('Gợi ý theo đánh giá').first()).toBeVisible();
   const firstId = (await firstItinerary).data.id;
