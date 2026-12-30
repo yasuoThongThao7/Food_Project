@@ -40,7 +40,8 @@ POST /restaurants/{id}/reviews [auth] -> {rating,comment<=500}
 GET /favorites [auth] => {foods:[Food],restaurants:[Restaurant]}
 POST /favorites [auth] -> {targetType,targetId}
 DELETE /favorites/{targetType}/{targetId} [auth]
-POST /itinerary/generate [auth] -> {date?:"YYYY-MM-DD",forceNew?:boolean,nearbyAddress?:string} => Itinerary {id,date,source,plan:[{slot,restaurant:Restaurant|OSMItineraryRestaurant,food?:Food,reason}]}; nearbyAddress is opt-in, geocoded by Nominatim, not persisted or sent to AI; forceNew=true generates a new itinerary (counts toward rate limit), otherwise matching input returns cache
+GET /itinerary/address-suggestions [auth] -> ?q => [{label,detail,lat,lng}]
+POST /itinerary/generate [auth] -> {date?:"YYYY-MM-DD",forceNew?:boolean,nearbyAddress?:string,nearbyLat?:number,nearbyLng?:number} => Itinerary {id,date,source,plan:[{slot,restaurant:Restaurant|OSMItineraryRestaurant,food?:Food,reason}]}; nearbyAddress is opt-in, geocoded by Nominatim/Photon, not persisted or sent to AI; forceNew=true generates a new itinerary (counts toward rate limit), otherwise matching input returns cache
 GET /itinerary [auth] => last 10 itineraries
 GET /itinerary/{id} [auth] => Itinerary (owner only)
 DELETE /itinerary/{id} [auth] => delete an owned itinerary

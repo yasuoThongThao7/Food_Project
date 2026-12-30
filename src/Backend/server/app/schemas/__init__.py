@@ -48,6 +48,8 @@ class ItineraryInput(InputModel):
     date: str | None = None
     force_new: bool = False
     nearby_address: str | None = Field(default=None, min_length=1, max_length=240)
+    nearby_lat: float | None = None
+    nearby_lng: float | None = None
 
     @field_validator("nearby_address")
     @classmethod
@@ -58,6 +60,12 @@ class ItineraryInput(InputModel):
         if not value:
             raise ValueError("nearbyAddress must not be blank")
         return value
+
+    @model_validator(mode="after")
+    def valid_nearby_coordinates(self) -> "ItineraryInput":
+        if (self.nearby_lat is None) != (self.nearby_lng is None):
+            raise ValueError("nearbyLat and nearbyLng must be provided together")
+        return self
 
 
 class FoodInput(InputModel):

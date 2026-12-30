@@ -1,6 +1,6 @@
 import { request, queryString } from './http';
 import type {
-  AdminStats, AdminUser, AiModelsResponse, Article, ArticleInput, AuthResult, FavoriteList, Food, FoodDetail,
+  AddressSuggestion, AdminStats, AdminUser, AiModelsResponse, Article, ArticleInput, AuthResult, FavoriteList, Food, FoodDetail,
   FoodInput, HealthStatus, Itinerary, PageResult, Restaurant, RestaurantDetail, RestaurantInput, Review,
   PredictionResult, SearchHistory, User
 } from './types';
@@ -88,10 +88,16 @@ export async function removeFavorite(targetType: 'FOOD' | 'RESTAURANT', targetId
   await request<null>(`DELETE /favorites/{targetType}/{targetId}`.replace('{targetType}', targetType).replace('{targetId}', String(targetId)), { method: 'DELETE' });
 }
 
+export async function getAddressSuggestions(q: string, signal?: AbortSignal): Promise<AddressSuggestion[]> {
+  return (await request<AddressSuggestion[]>('GET /itinerary/address-suggestions' + queryString({ q }), { signal })).data;
+}
+
 export async function generateItinerary(input: {
   date?: string;
   forceNew?: boolean;
   nearbyAddress?: string;
+  nearbyLat?: number;
+  nearbyLng?: number;
 } = {}): Promise<Itinerary> {
   return (await request<Itinerary>('POST /itinerary/generate', { method: 'POST', body: JSON.stringify(input) })).data;
 }

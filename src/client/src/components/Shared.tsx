@@ -3,7 +3,7 @@ import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { getToken } from '../api/http';
 import type { Food, Restaurant, User } from '../api/types';
 import { MapView, type MapMarker } from './MapView';
-import { categoryLabel } from './helpers';
+import { categoryLabel, googleMapsDirectionsUrl } from './helpers';
 
 export function Navbar({ user, onLogout }: { user: User | null; onLogout: () => void }) {
   const [open, setOpen] = useState(false);
@@ -128,7 +128,7 @@ export function FavoriteButton({ targetType, targetId, initial = false, onToggle
 }
 
 export function MapLink({ restaurant }: { restaurant: Pick<Restaurant, 'lat' | 'lng'> }) {
-  return <a className="button small" target="_blank" rel="noreferrer" href={`https://www.openstreetmap.org/directions?to=${restaurant.lat},${restaurant.lng}`}>Chỉ đường</a>;
+  return <a className="button small" target="_blank" rel="noreferrer" href={googleMapsDirectionsUrl(restaurant.lat, restaurant.lng)}>Chỉ đường</a>;
 }
 
 export function SearchBox({ value, onChange, placeholder = 'Tìm kiếm...' }: { value: string; onChange: (value: string) => void; placeholder?: string }) {
